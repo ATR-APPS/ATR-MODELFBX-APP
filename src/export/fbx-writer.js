@@ -108,15 +108,12 @@ Objects:  {
     const idx = m.indices;
     const triCount = idx.length / 3;
 
-    const localOf = new Map();
-    const localMats = [];
+    const used = new Set();
+    for (let t = 0; t < triCount; t++) used.add(m.triMaterials ? m.triMaterials[t] : 0);
+    const localMats = [...used].sort((a, b) => a - b);
+    const localOf = new Map(localMats.map((g, l) => [g, l]));
     const triMatLocal = new Int32Array(triCount);
-    for (let t = 0; t < triCount; t++) {
-      const g = m.triMaterials ? m.triMaterials[t] : 0;
-      let l = localOf.get(g);
-      if (l === undefined) { l = localMats.length; localOf.set(g, l); localMats.push(g); }
-      triMatLocal[t] = l;
-    }
+    for (let t = 0; t < triCount; t++) triMatLocal[t] = localOf.get(m.triMaterials ? m.triMaterials[t] : 0);
 
     const pvi = new Int32Array(idx.length);
     for (let i = 0; i < idx.length; i += 3) {

@@ -87,7 +87,7 @@ async function optimize(image) {
   const pixels = canvas.getContext('2d').getImageData(0, 0, width, height).data;
 
   const candidates = [];
-  if (hasTransparency(pixels)) {
+  if (hasTransparency(pixels) || image.generated) {
     const png = UPNG.encode([pixels.buffer], width, height, 0);
     candidates.push({ bytes: new Uint8Array(png), mime: 'image/png' });
   } else {

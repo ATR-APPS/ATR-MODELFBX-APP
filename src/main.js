@@ -161,7 +161,9 @@ function renderTextures({ images }) {
       <div class="meta"><div class="name"></div><div class="role"></div><div class="dims"></div></div>
       <button class="dl">${downloadIcon}</button>`;
     row.querySelector('img').src = url;
-    row.querySelector('.role').textContent = roleLabel(image.roles);
+    row.querySelector('.role').textContent = image.generated
+      ? t('role.materialColor', { hex: image.colorHex })
+      : roleLabel(image.roles);
 
     image.nameEl = row.querySelector('.name');
     image.dimsEl = row.querySelector('.dims');

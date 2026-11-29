@@ -28,6 +28,17 @@ const EXT_BY_MIME = {
 };
 const MAX_FRIENDLY = new Set(['png', 'jpg', 'tga', 'bmp', 'tif', 'dds']);
 const TO_PNG = new Set(['webp', 'gif', 'avif']);
+const MATERIAL_TEX_SIZE = 64;
+
+function linearToSrgbByte(c) {
+  const clamped = Number.isFinite(c) ? Math.min(1, Math.max(0, c)) : 0;
+  const s = clamped <= 0.0031308 ? clamped * 12.92 : 1.055 * clamped ** (1 / 2.4) - 0.055;
+  return Math.round(s * 255);
+}
+
+function rgbToHex([r, g, b]) {
+  return `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+}
 
 export const extOf = (name) => (/\.([^./\\]+)$/.exec(name)?.[1] || '').toLowerCase();
 const stripExt = (name) => name.replace(/\.[^./\\]+$/, '');
@@ -517,6 +528,43 @@ export async function buildExport(loaded, { imageTools, onStatus = () => {} } = 
           opacityByKey.set(key, op);
         }
       } catch {}
+    }
+  }
+
+  const hasAnyRole = materials.some((m) => Object.keys(m.roles).length > 0);
+  if (!outImages.length && materials.length && !hasAnyRole && imageTools?.solidColor) {
+    const pad = Math.max(2, String(materials.length).length);
+    for (let i = 0; i < materials.length; i++) {
+      const m = materials[i];
+      const rgb = (m.color || [0.8, 0.8, 0.8]).map(linearToSrgbByte);
+      const colorHex = rgbToHex(rgb);
+      const { bytes, canvas } = await imageTools.solidColor(rgb, MATERIAL_TEX_SIZE);
+      const prefix = String(i + 1).padStart(pad, '0');
+      const name = fileNamer(sanitizeName(`${prefix}_${m.name}`, `${prefix}_material`));
+      const key = `m${i}`;
+      const entry = { name, file: `${name}.png`, bytes, mime: 'image/png', roles: ['baseColor'], generated: true, colorHex };
+      outImages.push(entry);
+      entryByKey.set(key, entry);
+      m.roles.baseColor = key;
+
+      const threeMat = threeMaterials[i];
+      if (threeMat && !threeMat.map && canvas) {
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.name = name;
+        tex.needsUpdate = true;
+        threeMat.map = tex;
+        threeMat.color?.setRGB(1, 1, 1);
+        threeMat.needsUpdate = true;
+      }
+    }
+    for (const mesh of meshes) {
+      if (!mesh.uvs) mesh.uvs = new Float32Array((mesh.positions.length / 3) * 2).fill(0.5);
+    }
+    for (const o of objs) {
+      if (!o.geometry.attributes.uv) {
+        o.geometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(o.geometry.attributes.position.count * 2).fill(0.5), 2));
+      }
     }
   }
 

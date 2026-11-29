@@ -83,4 +83,20 @@ export const imageTools = {
     }
     return encodeCanvas(canvas);
   },
+
+  async solidColor(rgb, size = 64) {
+    let canvas;
+    if (typeof document !== 'undefined') {
+      canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+    } else {
+      canvas = createCanvas(size, size);
+    }
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
+    ctx.fillRect(0, 0, size, size);
+    const bytes = await encodeCanvas(canvas);
+    return { bytes, canvas };
+  },
 };
