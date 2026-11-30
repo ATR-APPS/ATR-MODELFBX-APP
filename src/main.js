@@ -7,8 +7,12 @@ import {
   processTexture, resetTextureCache, relinkTextures,
 } from './textures/optimizer.js';
 import { Viewer, meshesToGroup } from './viewer/viewer.js';
-import { buildVoxelModel, writeBBModel, voxelPreview, maxDetail } from './export/voxel.js';
+import { buildVoxelModel, writeBBModel, voxelPreview, maxDetail, invalidateVoxelCache } from './export/voxel.js';
+import { TextureStore } from './editor/texture-store.js';
+import { findIslandAtUV } from './editor/uv-islands.js';
+import { findPartFromHit, buildPartHighlightGeometry, filterMeshByRemovedParts } from './editor/mesh-parts.js';
 import { createDropdown } from './ui/dropdown.js';
+import { createColorPicker } from './ui/color-picker.js';
 import { showGithubStars } from './ui/github-stars.js';
 import { containsModel, readFiles, buildZip } from './files.js';
 import { t, getLanguage, setLanguage, onLanguageChange, applyTranslations, describeError } from './i18n.js';
@@ -24,6 +28,8 @@ const FORMATS = {
 };
 
 const downloadIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const trashIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const restoreIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 const ui = {
   drop: $('drop'),
@@ -34,6 +40,9 @@ const ui = {
   viewerInfo: $('viewer-info'),
   stats: $('stats'),
   warnings: $('warnings'),
+  objects: $('objects'),
+  objCount: $('obj-count'),
+  objRestoreAll: $('obj-restore-all'),
   textures: $('textures'),
   textureCount: $('tex-count'),
   textureTotal: $('tex-total'),
@@ -41,6 +50,10 @@ const ui = {
   downloadMain: $('dl-zip'),
   downloadModel: $('dl-model'),
   downloadTextures: $('dl-tex'),
+  paintUndo: $('paint-undo'),
+  paintReset: $('paint-reset'),
+  removeUndo: $('remove-undo'),
+  removeRestore: $('remove-restore'),
 };
 
 const viewer = new Viewer($('viewer'));
@@ -61,7 +74,38 @@ const state = {
   voxelCleanup: true,
   voxelModel: null,
   voxelGroup: null,
+  mode: 'orbit',
+  fillScope: 'part',
+  fillTolerance: 48,
+  removeScope: 'part',
+  paintColor: '#ff3b30',
+  removedMeshes: new Set(),
+  removedParts: new Set(),
+  removedHistory: [],
+  hoveredMeshName: '',
+  lastPaintedImage: null,
+  voxelsDirty: false,
 };
+
+const textureStore = new TextureStore({
+  onImageCommitted: (image) => {
+    resetTextureCache();
+    invalidateVoxelCache(image);
+    state.lastPaintedImage = image;
+    if (image.thumbEl) {
+      const url = URL.createObjectURL(new Blob([image.bytes], { type: image.mime }));
+      state.thumbnails.push(url);
+      image.thumbEl.src = url;
+    }
+    if (image.editedDotEl) image.editedDotEl.hidden = !image.edited;
+    updateTextureEstimates();
+    updatePaintHistoryButtons();
+    if (state.format === 'bbmodel') {
+      if (state.mode === 'orbit') updateVoxels();
+      else state.voxelsDirty = true;
+    }
+  },
+});
 
 let modelJob = 0;
 let estimateJob = 0;
@@ -84,18 +128,45 @@ function showError(error) {
   alert(t('error.prefix', { message: describeError(error) }));
 }
 
+function getActiveMeshes() {
+  if (!state.result) return [];
+  return state.result.data.meshes
+    .filter((m) => !state.removedMeshes.has(m.id))
+    .map((m) => filterMeshByRemovedParts(m, state.removedParts))
+    .filter(Boolean);
+}
+
+function syncObjectVisibility() {
+  if (!state.result) return;
+  for (const mesh of state.result.data.meshes) {
+    const visible = !state.removedMeshes.has(mesh.id);
+    for (const obj of mesh.sourceObjects || []) obj.visible = visible;
+  }
+}
+
+function updatePaintHistoryButtons() {
+  const img = state.lastPaintedImage;
+  ui.paintUndo.disabled = !img || !textureStore.canUndo(img);
+  ui.paintReset.disabled = !img || !img.edited;
+}
+
 function renderViewerInfo() {
   const { result, reduction } = state;
   ui.viewerInfo.hidden = !result;
   if (!result) return;
-  if (state.format === 'bbmodel') {
+  if (state.mode === 'remove' && state.hoveredMeshName) {
+    ui.viewerInfo.textContent = state.hoveredMeshName;
+    return;
+  }
+  if (state.format === 'bbmodel' && state.mode === 'orbit') {
     ui.viewerInfo.textContent = state.voxelModel ? t('viewer.cubes', { count: formatInt(state.voxelModel.boxes.length) }) : '';
     ui.viewerInfo.hidden = !state.voxelModel;
     return;
   }
+  const activeTris = countTriangles(getActiveMeshes());
   ui.viewerInfo.textContent = reduction
     ? t('viewer.optimized', { after: formatInt(reduction.after), before: formatInt(reduction.before) })
-    : t('viewer.triangles', { count: formatInt(result.stats.triangles) });
+    : t('viewer.triangles', { count: formatInt(activeTris) });
 }
 
 function renderReduction() {
@@ -110,9 +181,10 @@ function renderReduction() {
 }
 
 function renderStats({ stats }) {
+  const active = getActiveMeshes();
   const items = [
-    ['stats.meshes', stats.meshes],
-    ['stats.triangles', formatInt(stats.triangles)],
+    ['stats.meshes', active.length],
+    ['stats.triangles', formatInt(countTriangles(active))],
     ['stats.materials', stats.materials],
     ['stats.textures', stats.textures],
   ];
@@ -121,6 +193,92 @@ function renderStats({ stats }) {
     item.innerHTML = `<dd>${value}</dd><dt>${t(label)}</dt>`;
     return item;
   }));
+}
+
+function renderObjects() {
+  if (!state.result) {
+    ui.objects.replaceChildren();
+    ui.objCount.textContent = '';
+    ui.objRestoreAll.hidden = true;
+    ui.removeRestore.hidden = true;
+    ui.removeUndo.disabled = true;
+    return;
+  }
+  const meshes = state.result.data.meshes;
+  const activeCount = getActiveMeshes().length;
+  const anyRemoved = state.removedMeshes.size > 0 || state.removedParts.size > 0;
+  ui.objCount.textContent = state.removedMeshes.size ? `${activeCount}/${meshes.length}` : `${meshes.length}`;
+  ui.objRestoreAll.hidden = !anyRemoved;
+  ui.removeRestore.hidden = !anyRemoved;
+  ui.removeUndo.disabled = state.removedHistory.length === 0;
+  setBusy(activeCount === 0);
+
+  ui.objects.replaceChildren(...meshes.map((mesh) => {
+    const removed = state.removedMeshes.has(mesh.id);
+    const row = document.createElement('div');
+    row.className = `obj-row${removed ? ' removed' : ''}`;
+    const tris = formatInt(mesh.indices.length / 3);
+    row.innerHTML = `
+      <span class="obj-name" title="${mesh.name}">${mesh.name}</span>
+      <span class="obj-tris">${tris}</span>
+      <button type="button" class="obj-btn" title="${t(removed ? 'objects.restore' : 'objects.remove')}">${removed ? restoreIcon : trashIcon}</button>
+    `;
+    row.querySelector('.obj-btn').onclick = () => {
+      if (removed) restoreMesh(mesh.id);
+      else removeMesh(mesh.id);
+    };
+    return row;
+  }));
+}
+
+function afterObjectsChanged() {
+  syncObjectVisibility();
+  renderObjects();
+  renderStats(state.result);
+  renderViewerInfo();
+  if (state.format === 'bbmodel') state.voxelsDirty = true;
+  updateReduction();
+}
+
+function removeMesh(meshId) {
+  if (!state.result || state.removedMeshes.has(meshId)) return;
+  state.removedMeshes.add(meshId);
+  state.removedHistory.push({ type: 'mesh', meshId });
+  viewer.clearHighlight();
+  state.hoveredMeshName = '';
+  afterObjectsChanged();
+}
+
+function removePart(meshId, partId) {
+  const key = `${meshId}:${partId}`;
+  if (!state.result || state.removedParts.has(key)) return;
+  state.removedParts.add(key);
+  state.removedHistory.push({ type: 'part', key });
+  viewer.clearHighlight();
+  state.hoveredMeshName = '';
+  afterObjectsChanged();
+}
+
+function restoreMesh(meshId) {
+  if (!state.result || !state.removedMeshes.delete(meshId)) return;
+  state.removedHistory = state.removedHistory.filter((item) => item.meshId !== meshId);
+  afterObjectsChanged();
+}
+
+function undoRemove() {
+  const last = state.removedHistory.pop();
+  if (!last) return;
+  if (last.type === 'part') state.removedParts.delete(last.key);
+  else state.removedMeshes.delete(last.meshId);
+  afterObjectsChanged();
+}
+
+function restoreAllMeshes() {
+  if (!state.removedMeshes.size && !state.removedParts.size) return;
+  state.removedMeshes.clear();
+  state.removedParts.clear();
+  state.removedHistory = [];
+  afterObjectsChanged();
 }
 
 function renderWarnings(warnings) {
@@ -159,17 +317,27 @@ function renderTextures({ images }) {
     row.innerHTML = `
       <div class="thumb"><img loading="lazy" alt=""></div>
       <div class="meta"><div class="name"></div><div class="role"></div><div class="dims"></div></div>
-      <button class="dl">${downloadIcon}</button>`;
-    row.querySelector('img').src = url;
-    row.querySelector('.role').textContent = image.generated
+      <button class="dl dl-tex">${downloadIcon}</button>`;
+    const imgEl = row.querySelector('img');
+    imgEl.src = url;
+    image.thumbEl = imgEl;
+
+    const roleEl = row.querySelector('.role');
+    roleEl.textContent = image.generated
       ? t('role.materialColor', { hex: image.colorHex })
       : roleLabel(image.roles);
+    const dot = document.createElement('span');
+    dot.className = 'edited-dot';
+    dot.title = t('textures.edited');
+    dot.hidden = !image.edited;
+    roleEl.append(dot);
+    image.editedDotEl = dot;
 
     image.nameEl = row.querySelector('.name');
     image.dimsEl = row.querySelector('.dims');
     image.nameEl.textContent = image.nameEl.title = image.file;
 
-    const button = row.querySelector('.dl');
+    const button = row.querySelector('.dl-tex');
     button.title = t('textures.download');
     button.onclick = async () => {
       button.disabled = true;
@@ -251,10 +419,12 @@ async function updateReduction() {
 
   ui.modelResult.textContent = t('model.calculating');
   try {
-    const meshes = await simplifyMeshes(result.data.meshes, state.ratio);
+    const active = getActiveMeshes();
+    const beforeTris = countTriangles(active);
+    const meshes = await simplifyMeshes(active, state.ratio);
     if (job !== modelJob) return;
     state.reduced = meshes;
-    state.reduction = { before: result.stats.triangles, after: countTriangles(meshes) };
+    state.reduction = { before: beforeTris, after: countTriangles(meshes) };
     refreshPreview();
     renderReduction();
     renderViewerInfo();
@@ -268,14 +438,17 @@ async function updateReduction() {
 function refreshPreview() {
   const { result } = state;
   if (!result) return;
-  if (state.format === 'bbmodel') viewer.setPreview(state.voxelGroup);
-  else viewer.setPreview(state.reduced ? meshesToGroup(state.reduced, result.threeMaterials, result.factor) : null);
+  if (state.format === 'bbmodel' && state.mode === 'orbit') viewer.setPreview(state.voxelGroup);
+  else if (state.reduced) viewer.setPreview(meshesToGroup(state.reduced, result.threeMaterials, result.factor));
+  else if (state.removedParts.size > 0) viewer.setPreview(meshesToGroup(getActiveMeshes(), result.threeMaterials, result.factor));
+  else viewer.setPreview(null);
 }
 
 function clearVoxels() {
   voxelJob++;
   state.voxelModel = null;
   state.voxelGroup = null;
+  state.voxelsDirty = false;
 }
 
 async function updateVoxels() {
@@ -286,7 +459,7 @@ async function updateVoxels() {
   await new Promise((resolve) => setTimeout(resolve, 20));
   if (job !== voxelJob) return;
   try {
-    const model = await buildVoxelModel(result, state.reduced || result.data.meshes, {
+    const model = await buildVoxelModel(result, state.reduced || getActiveMeshes(), {
       resolution: state.voxelRes,
       detail: state.voxelDetail,
       palette: state.voxelPalette,
@@ -295,6 +468,7 @@ async function updateVoxels() {
     if (job !== voxelJob || !model) return;
     state.voxelModel = model;
     state.voxelGroup = voxelPreview(model, result.factor);
+    state.voxelsDirty = false;
     $('voxel-result').innerHTML = t('voxel.result', {
       count: formatInt(model.boxes.length),
       width: model.width,
@@ -313,12 +487,31 @@ function showLoadedLayout() {
   $('panel-body').hidden = false;
   $('empty').hidden = true;
   $('viewer-tools').hidden = false;
+  $('left-panel').hidden = false;
+  $('work').classList.add('has-model');
   $('file-chip').hidden = false;
   $('drop-title').hidden = true;
   $('formats').hidden = true;
   document.querySelector('.drop-icon').classList.add('gone');
   ui.pick.dataset.i18n = 'drop.change';
   ui.pick.textContent = t('drop.change');
+  viewer.resize();
+}
+
+function setMode(mode) {
+  state.mode = mode;
+  for (const btn of $('mode-tabs').querySelectorAll('button')) {
+    btn.classList.toggle('on', btn.dataset.mode === mode);
+  }
+  $('paint-bar').hidden = mode !== 'paint';
+  $('remove-bar').hidden = mode !== 'remove';
+  viewer.clearHighlight();
+  viewer.setControlsEnabled(true);
+  state.hoveredMeshName = '';
+  $('viewer').style.cursor = mode === 'paint' || mode === 'remove' ? 'pointer' : '';
+  refreshPreview();
+  if (mode === 'orbit' && state.format === 'bbmodel' && state.voxelsDirty) updateVoxels();
+  renderViewerInfo();
 }
 
 async function load(list) {
@@ -331,6 +524,15 @@ async function load(list) {
     setStatus('status.reading');
     const files = await readFiles(list);
     state.input?.dispose?.();
+    textureStore.reset();
+    state.removedMeshes.clear();
+    state.removedParts.clear();
+    state.removedHistory = [];
+    state.lastPaintedImage = null;
+    state.hoveredMeshName = '';
+    setMode('orbit');
+    updatePaintHistoryButtons();
+
     state.input = await loadInput(files, { dracoPath: DRACO_PATH, onStatus: setStatus });
     ui.fileName.textContent = state.input.mainName.split('/').pop();
 
@@ -343,15 +545,17 @@ async function load(list) {
 
     viewer.show(state.input.scene);
     renderStats(state.result);
+    renderObjects();
     renderWarnings(state.result.warnings);
     renderTextures(state.result);
     await updateReduction();
-    setBusy(false);
+    setBusy(getActiveMeshes().length === 0);
   } catch (error) {
     console.error(error);
     state.result = null;
     state.reduction = null;
     renderViewerInfo();
+    renderObjects();
     ui.stats.replaceChildren();
     ui.textures.replaceChildren();
     ui.textureCount.textContent = '';
@@ -373,7 +577,10 @@ async function processTextures(result) {
 
 function modelFiles(result, textures) {
   if (state.reduced) setStatus('status.writingOptimized');
-  const output = state.reduced ? writeModel(result.data, state.reduced, result.baseName) : result;
+  const active = getActiveMeshes();
+  const output = state.reduced || state.removedMeshes.size > 0 || state.removedParts.size > 0
+    ? writeModel(result.data, state.reduced || active, result.baseName)
+    : result;
   if (state.format === 'obj') {
     return [
       [`${result.baseName}.obj`, output.obj],
@@ -614,8 +821,172 @@ onLanguageChange(() => {
   renderReduction();
   if (state.result) {
     renderStats(state.result);
+    renderObjects();
     renderWarnings(state.result.warnings);
     renderTextures(state.result);
+  }
+});
+
+// ---- 3D Color Fill & Remove Mode Wiring ----
+
+for (const btn of $('mode-tabs').querySelectorAll('button')) {
+  btn.onclick = () => setMode(btn.dataset.mode);
+}
+
+for (const btn of $('fill-scope').querySelectorAll('button')) {
+  btn.onclick = () => {
+    state.fillScope = btn.dataset.scope;
+    for (const other of $('fill-scope').querySelectorAll('button')) {
+      other.classList.toggle('on', other === btn);
+    }
+    $('fill-tol-row').hidden = state.fillScope !== 'part';
+  };
+}
+
+$('fill-tol').oninput = (e) => {
+  state.fillTolerance = Number(e.target.value);
+  $('fill-tol-val').textContent = e.target.value;
+};
+
+for (const btn of $('remove-scope').querySelectorAll('button')) {
+  btn.onclick = () => {
+    state.removeScope = btn.dataset.scope;
+    for (const other of $('remove-scope').querySelectorAll('button')) {
+      other.classList.toggle('on', other === btn);
+    }
+    viewer.clearHighlight();
+  };
+}
+
+const paintColorPicker = createColorPicker($('paint-color'), {
+  value: state.paintColor,
+  onChange: (hex) => setBrushColorUI(hex),
+});
+
+function setBrushColorUI(hex) {
+  state.paintColor = hex;
+  paintColorPicker.setValue(hex);
+  $('paint-color-hex').textContent = hex.toUpperCase();
+}
+
+for (const swatch of $('paint-bar').querySelectorAll('.swatch')) {
+  swatch.onclick = () => setBrushColorUI(swatch.dataset.color);
+}
+
+ui.paintUndo.onclick = async () => {
+  if (!state.lastPaintedImage) return;
+  await textureStore.undo(state.lastPaintedImage);
+  updatePaintHistoryButtons();
+};
+
+ui.paintReset.onclick = async () => {
+  if (!state.lastPaintedImage) return;
+  await textureStore.resetOriginal(state.lastPaintedImage);
+  updatePaintHistoryButtons();
+};
+
+ui.objRestoreAll.onclick = restoreAllMeshes;
+ui.removeRestore.onclick = restoreAllMeshes;
+ui.removeUndo.onclick = undoRemove;
+
+const canvasEl = $('viewer');
+let pointerDownPos = null;
+
+async function handleColorClick(clientX, clientY) {
+  const hit = viewer.raycast(clientX, clientY);
+  if (!hit) return;
+
+  const threeMat = textureStore.getMaterialFromHit(hit);
+  const { image, created } = await textureStore.ensurePaintableMaterial(state.result, threeMat, hit.object);
+  if (created) {
+    renderStats(state.result);
+    renderTextures(state.result);
+  }
+  state.lastPaintedImage = image;
+  textureStore.pushUndo(image);
+
+  if (state.fillScope === 'part' && hit.uv) {
+    const islands = textureStore.getIslands(image, state.result);
+    const island = findIslandAtUV(islands, hit.uv.x, hit.uv.y);
+    await textureStore.fillRegion(image, hit.uv, island, state.paintColor, state.fillTolerance);
+    return;
+  }
+  await textureStore.fillSolid(image, state.paintColor);
+}
+
+canvasEl.addEventListener('pointerdown', (e) => {
+  if (!state.result || e.button !== 0) return;
+  if (state.mode === 'paint' || state.mode === 'remove') {
+    pointerDownPos = { x: e.clientX, y: e.clientY };
+  }
+});
+
+canvasEl.addEventListener('pointermove', (e) => {
+  if (!state.result || state.mode !== 'remove') return;
+  const hit = viewer.raycast(e.clientX, e.clientY);
+  const meshId = hit?.object?.userData?.meshId ?? null;
+  const mesh = meshId ? state.result.data.meshes.find((m) => m.id === meshId) : null;
+
+  if (state.removeScope === 'part' && mesh) {
+    const partId = findPartFromHit(hit, mesh, state.result.factor);
+    if (partId != null) {
+      viewer.setHighlightGeometry(buildPartHighlightGeometry(mesh, partId, state.result.factor), `${mesh.id}:${partId}`);
+      state.hoveredMeshName = mesh.name;
+    } else {
+      viewer.clearHighlight();
+      state.hoveredMeshName = '';
+    }
+  } else {
+    viewer.setHighlight(meshId);
+    state.hoveredMeshName = mesh ? mesh.name : '';
+  }
+  renderViewerInfo();
+});
+
+window.addEventListener('pointerup', async (e) => {
+  if (!pointerDownPos || e.button !== 0) return;
+  const moved = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+  pointerDownPos = null;
+  if (moved >= 5 || !state.result) return;
+
+  if (state.mode === 'remove') {
+    const hit = viewer.raycast(e.clientX, e.clientY);
+    const meshId = hit?.object?.userData?.meshId;
+    if (!meshId) return;
+    if (state.removeScope === 'part') {
+      const mesh = state.result.data.meshes.find((m) => m.id === meshId);
+      const partId = mesh ? findPartFromHit(hit, mesh, state.result.factor) : null;
+      if (partId != null) removePart(mesh.id, partId);
+    } else {
+      removeMesh(meshId);
+    }
+  } else if (state.mode === 'paint') {
+    await handleColorClick(e.clientX, e.clientY);
+  }
+});
+
+canvasEl.addEventListener('pointerleave', () => {
+  if (state.mode === 'remove') {
+    viewer.clearHighlight();
+    state.hoveredMeshName = '';
+    renderViewerInfo();
+  }
+});
+
+window.addEventListener('keydown', (e) => {
+  if (e.target.matches('input, select, textarea')) return;
+  if (e.key === 'Escape' && state.mode !== 'orbit') {
+    setMode('orbit');
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+    if (state.mode === 'paint' && state.lastPaintedImage) {
+      e.preventDefault();
+      ui.paintUndo.click();
+    } else if (state.mode === 'remove') {
+      e.preventDefault();
+      undoRemove();
+    }
   }
 });
 

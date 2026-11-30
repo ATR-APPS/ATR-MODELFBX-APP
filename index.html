@@ -45,6 +45,86 @@
     </section>
 
     <section id="work" class="work">
+      <aside id="left-panel" class="panel panel-left" hidden>
+        <div class="panel-scroll">
+          <div class="panel-body">
+            <section class="group">
+              <h3 class="group-title" data-i18n="group.mode"></h3>
+              <div id="mode-tabs" class="seg three" role="radiogroup">
+                <button type="button" data-mode="orbit" class="on" data-i18n="mode.orbit"></button>
+                <button type="button" data-mode="paint" data-i18n="mode.paint"></button>
+                <button type="button" data-mode="remove" data-i18n="mode.remove"></button>
+              </div>
+            </section>
+
+            <section id="paint-bar" class="group" hidden>
+              <h3 class="group-title" data-i18n="mode.paint"></h3>
+              <div id="fill-scope" class="seg two" role="radiogroup">
+                <button type="button" data-scope="part" class="on" data-i18n="fill.part"></button>
+                <button type="button" data-scope="material" data-i18n="fill.material"></button>
+              </div>
+              <p class="hint" data-i18n="fill.hint"></p>
+
+              <div class="color-block">
+                <div class="color-row">
+                  <button id="paint-color" type="button" class="color-pick" data-i18n-label="paint.color"></button>
+                  <span id="paint-color-hex" class="color-hex">#FF3B30</span>
+                </div>
+                <div class="swatch-grid">
+                  <button type="button" class="swatch" data-color="#ffffff" style="background:#ffffff" aria-label="#ffffff"></button>
+                  <button type="button" class="swatch" data-color="#000000" style="background:#000000" aria-label="#000000"></button>
+                  <button type="button" class="swatch" data-color="#ff3b30" style="background:#ff3b30" aria-label="#ff3b30"></button>
+                  <button type="button" class="swatch" data-color="#ff9500" style="background:#ff9500" aria-label="#ff9500"></button>
+                  <button type="button" class="swatch" data-color="#ffcc00" style="background:#ffcc00" aria-label="#ffcc00"></button>
+                  <button type="button" class="swatch" data-color="#34c759" style="background:#34c759" aria-label="#34c759"></button>
+                  <button type="button" class="swatch" data-color="#007aff" style="background:#007aff" aria-label="#007aff"></button>
+                  <button type="button" class="swatch" data-color="#af52de" style="background:#af52de" aria-label="#af52de"></button>
+                </div>
+              </div>
+
+              <div id="fill-tol-row" class="tol-row">
+                <div class="tol-head">
+                  <span data-i18n="fill.tolerance"></span>
+                  <span id="fill-tol-val" class="ratio-val">48</span>
+                </div>
+                <div class="slider-row">
+                  <input id="fill-tol" type="range" min="10" max="120" value="48">
+                </div>
+              </div>
+
+              <div class="actions-row">
+                <button id="paint-undo" type="button" class="btn btn-sm" disabled>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+                  <span data-i18n="paint.undo"></span>
+                </button>
+                <button id="paint-reset" type="button" class="btn btn-sm" disabled data-i18n="paint.reset"></button>
+              </div>
+            </section>
+
+            <section id="remove-bar" class="group" hidden>
+              <h3 class="group-title" data-i18n="mode.remove"></h3>
+              <div id="remove-scope" class="seg two" role="radiogroup">
+                <button type="button" data-scope="part" class="on" data-i18n="remove.part"></button>
+                <button type="button" data-scope="object" data-i18n="remove.object"></button>
+              </div>
+              <p class="hint" data-i18n="remove.hint"></p>
+              <div class="actions-row remove-actions">
+                <button id="remove-undo" type="button" class="btn btn-sm" disabled data-i18n="remove.undo"></button>
+                <button id="remove-restore" type="button" class="btn btn-sm" hidden data-i18n="remove.restoreAll"></button>
+              </div>
+            </section>
+
+            <section id="objects-group" class="group">
+              <h3 class="group-title group-split">
+                <span><span data-i18n="group.objects"></span> <span id="obj-count" class="count"></span></span>
+                <button id="obj-restore-all" type="button" class="link-btn" hidden data-i18n="remove.restoreAll"></button>
+              </h3>
+              <div id="objects" class="objects"></div>
+            </section>
+          </div>
+        </div>
+      </aside>
+
       <div class="viewer-wrap">
         <canvas id="viewer"></canvas>
         <div id="empty" class="viewer-empty">

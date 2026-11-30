@@ -473,12 +473,16 @@ export async function buildExport(loaded, { imageTools, onStatus = () => {} } = 
   const meshes = [];
   let triangles = 0;
   for (const { name, parts } of buckets.values()) {
+    const id = `mesh_${meshes.length}`;
+    for (const o of parts) o.userData.meshId = id;
     const baked = parts.map((o) => {
       const b = bakeMesh(o, factor);
       return { ...b, triMaterials: partMaterials(o, b, materialIndexFor) };
     });
     const merged = mergeParts(baked);
     const mesh = weldMesh({ name: meshNamer(sanitizeName(name, 'Mesh')), flipV: loaded.flipV, ...merged });
+    mesh.id = id;
+    mesh.sourceObjects = parts;
     meshes.push(mesh);
     triangles += mesh.indices.length / 3;
   }
@@ -506,7 +510,7 @@ export async function buildExport(loaded, { imageTools, onStatus = () => {} } = 
     let base = got.hint || im.hint;
     if (!base && im.uses.length) base = `${im.uses[0].mat}_${im.uses[0].role}`;
     const name = fileNamer(sanitizeName(base, `texture_${outImages.length}`));
-    const entry = { name, file: `${name}.${ext}`, bytes, mime, roles: [...new Set(im.uses.map((u) => u.role))] };
+    const entry = { name, file: `${name}.${ext}`, bytes, mime, roles: [...new Set(im.uses.map((u) => u.role))], editVersion: 0 };
     outImages.push(entry);
     entryByKey.set(im.key, entry);
   }
@@ -542,7 +546,7 @@ export async function buildExport(loaded, { imageTools, onStatus = () => {} } = 
       const prefix = String(i + 1).padStart(pad, '0');
       const name = fileNamer(sanitizeName(`${prefix}_${m.name}`, `${prefix}_material`));
       const key = `m${i}`;
-      const entry = { name, file: `${name}.png`, bytes, mime: 'image/png', roles: ['baseColor'], generated: true, colorHex };
+      const entry = { name, file: `${name}.png`, bytes, mime: 'image/png', roles: ['baseColor'], generated: true, colorHex, editVersion: 0 };
       outImages.push(entry);
       entryByKey.set(key, entry);
       m.roles.baseColor = key;

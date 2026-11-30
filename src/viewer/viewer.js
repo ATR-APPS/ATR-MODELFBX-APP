@@ -11,6 +11,25 @@ const wireMaterial = new THREE.MeshBasicMaterial({
   polygonOffsetUnits: -1,
 });
 
+const highlightMaterial = new THREE.MeshBasicMaterial({
+  color: 0xff4d4d,
+  transparent: true,
+  opacity: 0.28,
+  depthWrite: false,
+  polygonOffset: true,
+  polygonOffsetFactor: -2,
+  polygonOffsetUnits: -2,
+});
+
+function isVisibleInHierarchy(obj) {
+  let cur = obj;
+  while (cur) {
+    if (!cur.visible) return false;
+    cur = cur.parent;
+  }
+  return true;
+}
+
 function disposeObject(object) {
   object.traverse((child) => {
     child.geometry?.dispose();
@@ -48,6 +67,8 @@ export function meshesToGroup(meshes, materials, scale) {
 
     const object = new THREE.Mesh(geometry, palette);
     object.name = mesh.name;
+    object.userData.meshId = mesh.id;
+    if (mesh.triPartIds) object.userData.triPartIds = mesh.triPartIds;
     group.add(object);
   }
   return group;
@@ -60,6 +81,9 @@ export class Viewer {
     this.preview = null;
     this.grid = null;
     this.wireframe = false;
+    this.highlightedMeshId = null;
+    this.highlightOverlays = [];
+    this.raycaster = new THREE.Raycaster();
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -171,12 +195,98 @@ export class Viewer {
     });
   }
 
+  getActiveTarget() {
+    return this.preview || this.model;
+  }
+
+  setControlsEnabled(enabled) {
+    this.controls.enabled = enabled;
+  }
+
+  raycast(clientX, clientY) {
+    const target = this.getActiveTarget();
+    if (!target) return null;
+    const rect = this.canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hits = this.raycaster.intersectObject(target, true);
+    for (const hit of hits) {
+      const obj = hit.object;
+      if (!obj?.isMesh) continue;
+      if (obj.userData.wireOverlay || obj.userData.helper) continue;
+      if (!isVisibleInHierarchy(obj)) continue;
+      return hit;
+    }
+    return null;
+  }
+
+  _disposeHighlights() {
+    for (const overlay of this.highlightOverlays) {
+      if (overlay.userData.ownGeo) overlay.geometry?.dispose();
+      overlay.removeFromParent();
+    }
+    this.highlightOverlays = [];
+    this.highlightedMeshId = null;
+    this.highlightedPartKey = null;
+  }
+
+  setHighlight(meshId) {
+    if (this.highlightedMeshId === meshId && !this.highlightedPartKey) return;
+    this._disposeHighlights();
+    this.highlightedMeshId = meshId ?? null;
+    if (meshId == null) return;
+
+    const target = this.getActiveTarget();
+    if (!target) return;
+    target.traverse((object) => {
+      if (!object.isMesh || object.userData.wireOverlay || object.userData.helper) return;
+      if (object.userData.meshId !== meshId || !isVisibleInHierarchy(object)) return;
+      let overlay;
+      if (object.isSkinnedMesh) {
+        overlay = new THREE.SkinnedMesh(object.geometry, highlightMaterial);
+        overlay.bind(object.skeleton, object.bindMatrix);
+      } else {
+        overlay = new THREE.Mesh(object.geometry, highlightMaterial);
+      }
+      overlay.morphTargetInfluences = object.morphTargetInfluences;
+      overlay.userData.helper = true;
+      overlay.renderOrder = 2;
+      object.add(overlay);
+      this.highlightOverlays.push(overlay);
+    });
+  }
+
+  setHighlightGeometry(geometry, partKey) {
+    if (this.highlightedPartKey === partKey) {
+      geometry?.dispose();
+      return;
+    }
+    this._disposeHighlights();
+    this.highlightedPartKey = partKey ?? null;
+    if (!geometry) return;
+    const overlay = new THREE.Mesh(geometry, highlightMaterial);
+    overlay.userData.helper = true;
+    overlay.userData.ownGeo = true;
+    overlay.renderOrder = 2;
+    this.scene.add(overlay);
+    this.highlightOverlays.push(overlay);
+  }
+
+  clearHighlight() {
+    this._disposeHighlights();
+  }
+
   async exportGLB({ name, scale, animations, maxTextureSize }) {
     const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
+    this.clearHighlight();
     const target = this.preview || this.model;
     const overlays = [];
     target.traverse((object) => {
-      if (object.userData.wireOverlay) overlays.push(object);
+      if (object.userData.wireOverlay || object.userData.helper) overlays.push(object);
       object.userData.hasWire = false;
     });
     for (const overlay of overlays) overlay.removeFromParent();
@@ -190,6 +300,7 @@ export class Viewer {
     try {
       return await new GLTFExporter().parseAsync(root, {
         binary: true,
+        onlyVisible: true,
         animations: this.preview ? [] : animations,
         maxTextureSize,
       });

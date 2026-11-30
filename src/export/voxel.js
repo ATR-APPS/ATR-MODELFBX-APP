@@ -5,6 +5,10 @@ const MAX_SAMPLE_SIZE = 1024;
 const MAX_FINE_RESOLUTION = 384;
 const pixelCache = new WeakMap();
 
+export function invalidateVoxelCache(item) {
+  if (item) pixelCache.delete(item);
+}
+
 const srgb = (c) => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055);
 
 export const maxDetail = (resolution) => Math.max(1, 2 ** Math.floor(Math.log2(MAX_FINE_RESOLUTION / resolution)));

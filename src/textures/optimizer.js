@@ -77,7 +77,12 @@ async function resample(image, width, height) {
 }
 
 async function optimize(image) {
-  const original = { bytes: image.bytes, mime: image.mime, file: image.file };
+  const editedPng = image.edited && image.mime === 'image/png' && !image.file.toLowerCase().endsWith('.png');
+  const original = {
+    bytes: image.bytes,
+    mime: image.mime,
+    file: editedPng ? `${image.file.replace(/\.[^.]+$/, '')}.png` : image.file,
+  };
   const size = targetSize(image);
   if (!textureOptions.optimize || !size || !EXTENSIONS[image.mime]) return original;
 
@@ -103,7 +108,7 @@ async function optimize(image) {
 
 export function processTexture(image) {
   const { optimize: enabled, mode, max, width, height } = textureOptions;
-  const key = `${image.file}|${enabled}|${mode}|${max}|${width}x${height}`;
+  const key = `${image.file}|v${image.editVersion || 0}|${enabled}|${mode}|${max}|${width}x${height}`;
   if (!cache.has(key)) cache.set(key, optimize(image));
   return cache.get(key);
 }
