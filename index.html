@@ -17,6 +17,11 @@
       <span>ATR MODELFBX</span>
     </div>
     <div class="top-actions">
+    <button id="photo3d-open" type="button" class="photo3d-btn" data-i18n-title="photo3d.openTitle">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-2h6l2 2h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+      <span data-i18n="photo3d.open"></span>
+      <span id="photo3d-dot" class="status-dot off" aria-hidden="true"></span>
+    </button>
     <div id="lang" class="lang" role="group" data-i18n-label="language.label">
       <button type="button" data-lang="en">EN</button>
       <button type="button" data-lang="es">ES</button>
@@ -247,6 +252,117 @@
       </aside>
     </section>
   </main>
+
+  <div id="photo3d-modal" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="p3d-title">
+      <div class="modal-head">
+        <h2 id="p3d-title" data-i18n="photo3d.title"></h2>
+        <button id="p3d-close" type="button" class="modal-close" aria-label="Close">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="p3d-server">
+          <label class="p3d-server-label" for="p3d-url" data-i18n="photo3d.serverUrl"></label>
+          <div class="p3d-server-row">
+            <input id="p3d-url" type="url" value="http://127.0.0.1:8000" spellcheck="false">
+            <button id="p3d-check" type="button" class="btn btn-sm" data-i18n="photo3d.check"></button>
+          </div>
+          <p id="p3d-server-status" class="p3d-server-status"></p>
+        </div>
+
+        <p class="hint" data-i18n="photo3d.slotsHint"></p>
+        <div id="p3d-slots" class="p3d-slots">
+          <div class="p3d-slot" data-slot="front">
+            <input type="file" accept="image/*" hidden>
+            <div class="p3d-placeholder">
+              <span class="p3d-slot-name" data-i18n="photo3d.slot.front"></span>
+              <span class="p3d-slot-tag req" data-i18n="photo3d.required"></span>
+            </div>
+            <img class="p3d-preview" alt="" hidden>
+            <button type="button" class="p3d-clear" hidden>×</button>
+          </div>
+          <div class="p3d-slot" data-slot="back">
+            <input type="file" accept="image/*" hidden>
+            <div class="p3d-placeholder">
+              <span class="p3d-slot-name" data-i18n="photo3d.slot.back"></span>
+              <span class="p3d-slot-tag" data-i18n="photo3d.optional"></span>
+            </div>
+            <img class="p3d-preview" alt="" hidden>
+            <button type="button" class="p3d-clear" hidden>×</button>
+          </div>
+          <div class="p3d-slot" data-slot="left">
+            <input type="file" accept="image/*" hidden>
+            <div class="p3d-placeholder">
+              <span class="p3d-slot-name" data-i18n="photo3d.slot.left"></span>
+              <span class="p3d-slot-tag" data-i18n="photo3d.optional"></span>
+            </div>
+            <img class="p3d-preview" alt="" hidden>
+            <button type="button" class="p3d-clear" hidden>×</button>
+          </div>
+          <div class="p3d-slot" data-slot="right">
+            <input type="file" accept="image/*" hidden>
+            <div class="p3d-placeholder">
+              <span class="p3d-slot-name" data-i18n="photo3d.slot.right"></span>
+              <span class="p3d-slot-tag" data-i18n="photo3d.optional"></span>
+            </div>
+            <img class="p3d-preview" alt="" hidden>
+            <button type="button" class="p3d-clear" hidden>×</button>
+          </div>
+        </div>
+
+        <div class="p3d-opts">
+          <label class="row">
+            <span data-i18n="photo3d.removeBg"></span>
+            <input id="p3d-remove-bg" type="checkbox" class="switch" checked>
+          </label>
+          <label class="row">
+            <span data-i18n="photo3d.texture"></span>
+            <input id="p3d-texture" type="checkbox" class="switch" checked>
+          </label>
+          <div id="p3d-tex-row" class="row">
+            <span data-i18n="photo3d.texSize"></span>
+            <div id="p3d-tex-size" class="seg two p3d-seg" role="radiogroup">
+              <button type="button" data-size="512">512</button>
+              <button type="button" data-size="1024" class="on">1024</button>
+            </div>
+          </div>
+          <div class="row">
+            <span data-i18n="photo3d.detail"></span>
+            <div id="p3d-detail" class="seg three p3d-seg" role="radiogroup">
+              <button type="button" data-res="192" data-i18n="photo3d.detailLow"></button>
+              <button type="button" data-res="256" class="on" data-i18n="photo3d.detailMed"></button>
+              <button type="button" data-res="384" data-i18n="photo3d.detailHigh"></button>
+            </div>
+          </div>
+          <div class="row">
+            <span data-i18n="photo3d.maxFaces"></span>
+            <div id="p3d-faces" class="seg three p3d-seg" role="radiogroup">
+              <button type="button" data-faces="5000">5k</button>
+              <button type="button" data-faces="15000" class="on">15k</button>
+              <button type="button" data-faces="40000">40k</button>
+            </div>
+          </div>
+          <div class="row">
+            <span data-i18n="photo3d.steps"></span>
+            <div id="p3d-steps" class="seg three p3d-seg" role="radiogroup">
+              <button type="button" data-steps="5">5</button>
+              <button type="button" data-steps="12" class="on">12</button>
+              <button type="button" data-steps="20">20</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div id="p3d-bar" class="p3d-bar" hidden>
+        <div id="p3d-bar-fill" class="p3d-bar-fill"></div>
+      </div>
+      <div class="modal-foot">
+        <span id="p3d-progress" class="p3d-progress"></span>
+        <div class="modal-actions">
+          <button id="p3d-cancel" type="button" class="btn btn-sm" data-i18n="photo3d.cancel"></button>
+          <button id="p3d-generate" type="button" class="btn btn-sm primary" disabled data-i18n="photo3d.generate"></button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <script type="module" src="/src/main.js"></script>
 </body>

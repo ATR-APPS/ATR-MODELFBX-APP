@@ -13,6 +13,7 @@ import { findIslandAtUV } from './editor/uv-islands.js';
 import { findPartFromHit, buildPartHighlightGeometry, filterMeshByRemovedParts } from './editor/mesh-parts.js';
 import { createDropdown } from './ui/dropdown.js';
 import { createColorPicker } from './ui/color-picker.js';
+import { createPhotoTo3D } from './ui/photo-to-3d.js';
 import { showGithubStars } from './ui/github-stars.js';
 import { containsModel, readFiles, buildZip } from './files.js';
 import { t, getLanguage, setLanguage, onLanguageChange, applyTranslations, describeError } from './i18n.js';
@@ -58,6 +59,9 @@ const ui = {
 
 const viewer = new Viewer($('viewer'));
 const sizeDropdown = createDropdown($('size-sel'));
+const photo3d = createPhotoTo3D({
+  onModelGenerated: (file) => load([file]),
+});
 
 const state = {
   input: null,
@@ -817,6 +821,7 @@ onLanguageChange(() => {
   renderLanguage();
   renderFormat();
   sizeDropdown.render();
+  photo3d.refreshTranslations();
   renderViewerInfo();
   renderReduction();
   if (state.result) {
