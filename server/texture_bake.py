@@ -335,7 +335,7 @@ def bake_multiview_texture(
         baseColorTexture=tex_img,
         normalTexture=normal_img,
         metallicFactor=0.0,
-        roughnessFactor=0.85,
+        roughnessFactor=0.92,
     )
     unwrapped.visual = trimesh.visual.TextureVisuals(uv=uvs, material=material)
     return unwrapped

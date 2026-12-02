@@ -23,6 +23,8 @@ export function createPhotoTo3D({ onModelGenerated }) {
   const detailWrap = $('p3d-detail');
   const facesWrap = $('p3d-faces');
   const stepsWrap = $('p3d-steps');
+  const seedInput = $('p3d-seed');
+  const seedClearBtn = $('p3d-seed-clear');
   const progressEl = $('p3d-progress');
   const progressBar = $('p3d-bar');
   const progressFill = $('p3d-bar-fill');
@@ -33,7 +35,7 @@ export function createPhotoTo3D({ onModelGenerated }) {
 
   let modelMode = 'fast';
   let textureMode = 'ai';
-  let textureSize = 1024;
+  let textureSize = 512;
   let octreeRes = 256;
   let maxFaces = 15000;
   let steps = 8;
@@ -219,7 +221,7 @@ export function createPhotoTo3D({ onModelGenerated }) {
     btn.addEventListener('click', () => {
       modelMode = btn.dataset.mode;
       selectSegButton(modeWrap, 'mode', modelMode);
-      if (modelMode === 'quality') {
+      if (modelMode === 'quality' || modelMode === 'v21') {
         steps = 35;
         octreeRes = 384;
       } else {
@@ -277,6 +279,10 @@ export function createPhotoTo3D({ onModelGenerated }) {
     });
   }
 
+  seedClearBtn.addEventListener('click', () => {
+    seedInput.value = '';
+  });
+
   generateBtn.addEventListener('click', async () => {
     if (generating || !files.front) return;
     setGenerating(true);
@@ -323,6 +329,8 @@ export function createPhotoTo3D({ onModelGenerated }) {
       form.append('octree_resolution', String(octreeRes));
       form.append('max_faces', String(maxFaces));
       form.append('steps', String(steps));
+      const seedVal = seedInput.value.trim();
+      if (seedVal !== '') form.append('seed', seedVal);
 
       const res = await fetch(`${getServerUrl()}/generate`, {
         method: 'POST',
@@ -338,6 +346,8 @@ export function createPhotoTo3D({ onModelGenerated }) {
         throw new Error(msg);
       }
 
+      const usedSeed = res.headers.get('X-Seed');
+      if (usedSeed && seedInput.value.trim() === '') seedInput.placeholder = usedSeed;
       const blob = await res.blob();
       const glbFile = new File([blob], 'photo-model.glb', { type: 'model/gltf-binary' });
       clearInterval(timerId);

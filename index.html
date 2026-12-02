@@ -338,9 +338,10 @@
         <div class="p3d-opts">
           <div class="row">
             <span data-i18n="photo3d.mode"></span>
-            <div id="p3d-mode" class="seg two p3d-seg" role="radiogroup">
+            <div id="p3d-mode" class="seg three p3d-seg" role="radiogroup">
               <button type="button" data-mode="fast" class="on" data-i18n="photo3d.modeFast"></button>
               <button type="button" data-mode="quality" data-i18n="photo3d.modeQuality"></button>
+              <button type="button" data-mode="v21" data-i18n="photo3d.modeV21"></button>
             </div>
           </div>
           <label class="row">
@@ -362,16 +363,17 @@
           <div id="p3d-tex-row" class="row">
             <span data-i18n="photo3d.texSize"></span>
             <div id="p3d-tex-size" class="seg two p3d-seg" role="radiogroup">
-              <button type="button" data-size="512">512</button>
-              <button type="button" data-size="1024" class="on">1024</button>
+              <button type="button" data-size="512" class="on">512</button>
+              <button type="button" data-size="1024">1024</button>
             </div>
           </div>
           <div class="row">
             <span data-i18n="photo3d.detail"></span>
-            <div id="p3d-detail" class="seg three p3d-seg" role="radiogroup">
+            <div id="p3d-detail" class="seg four p3d-seg" role="radiogroup">
               <button type="button" data-res="192" data-i18n="photo3d.detailLow"></button>
               <button type="button" data-res="256" class="on" data-i18n="photo3d.detailMed"></button>
               <button type="button" data-res="384" data-i18n="photo3d.detailHigh"></button>
+              <button type="button" data-res="512" data-i18n="photo3d.detailUltra"></button>
             </div>
           </div>
           <div class="row">
@@ -388,6 +390,13 @@
               <button type="button" data-steps="8" class="on">8</button>
               <button type="button" data-steps="20">20</button>
               <button type="button" data-steps="35">35</button>
+            </div>
+          </div>
+          <div class="row">
+            <span data-i18n="photo3d.seed"></span>
+            <div class="p3d-seed-wrap">
+              <input id="p3d-seed" type="number" min="0" max="2147483647" data-i18n-placeholder="photo3d.seedAuto" placeholder="Auto">
+              <button id="p3d-seed-clear" type="button" class="btn btn-sm" data-i18n="photo3d.seedAuto"></button>
             </div>
           </div>
         </div>

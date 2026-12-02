@@ -6,6 +6,7 @@ import gc
 import io
 import os
 from pathlib import Path
+import random
 import sys
 
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
@@ -19,15 +20,24 @@ from texture_bake import bake_multiview_texture, generate_normal_map
 
 SERVER_DIR = Path(__file__).resolve().parent
 HUNYUAN_DIR = SERVER_DIR / "Hunyuan3D-2"
+HUNYUAN21_DIR = SERVER_DIR / "Hunyuan3D-2.1"
+HUNYUAN21_SHAPE_DIR = HUNYUAN21_DIR / "hy3dshape"
 
 MODEL_SUBFOLDERS = {
     "fast": "hunyuan3d-dit-v2-mv-turbo",
     "quality": "hunyuan3d-dit-v2-mv",
+    "v21": "hunyuan3d-dit-v2-1",
 }
 
 
 def _ensure_hy3dgen_on_path() -> None:
     for p in (str(SERVER_DIR), str(HUNYUAN_DIR)):
+        if Path(p).exists() and p not in sys.path:
+            sys.path.insert(0, p)
+
+
+def _ensure_hy3dshape_on_path() -> None:
+    for p in (str(HUNYUAN21_SHAPE_DIR), str(HUNYUAN21_DIR)):
         if Path(p).exists() and p not in sys.path:
             sys.path.insert(0, p)
 
@@ -112,13 +122,57 @@ class Local3DPipeline:
 
         self._unload_paint_pipeline()
         self._unload_shape_pipeline()
+
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        dtype = torch.float16 if device == "cuda" else torch.float32
+
+        if model_mode == "v21":
+            _ensure_hy3dshape_on_path()
+            from huggingface_hub import snapshot_download
+            from hy3dshape.pipelines import Hunyuan3DDiTFlowMatchingPipeline as Hunyuan21ShapePipeline
+
+            allow = [
+                "hunyuan3d-dit-v2-1/config.yaml",
+                "hunyuan3d-dit-v2-1/model.fp16.ckpt",
+                "hunyuan3d-vae-v2-1/config.yaml",
+                "hunyuan3d-vae-v2-1/model.fp16.ckpt",
+            ]
+            local_root = None
+            try:
+                candidate = snapshot_download(
+                    repo_id="tencent/Hunyuan3D-2.1",
+                    allow_patterns=allow,
+                    local_files_only=True,
+                )
+                p_cand = Path(candidate)
+                if all((p_cand / f).exists() for f in allow):
+                    local_root = candidate
+            except Exception:
+                local_root = None
+
+            if local_root is None:
+                local_root = snapshot_download(
+                    repo_id="tencent/Hunyuan3D-2.1",
+                    allow_patterns=allow,
+                )
+
+            dit_dir = Path(local_root) / "hunyuan3d-dit-v2-1"
+            pipe = Hunyuan21ShapePipeline.from_single_file(
+                ckpt_path=str(dit_dir / "model.fp16.ckpt"),
+                config_path=str(dit_dir / "config.yaml"),
+                device=device,
+                dtype=dtype,
+                use_safetensors=False,
+            )
+            self._shape_pipe = pipe
+            self._loaded_mode = "v21"
+            return
+
         _ensure_hy3dgen_on_path()
         from huggingface_hub import snapshot_download
         from hy3dgen.shapegen import Hunyuan3DDiTFlowMatchingPipeline
 
         subfolder = MODEL_SUBFOLDERS[model_mode]
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-        dtype = torch.float16 if device == "cuda" else torch.float32
         variant = "fp16" if device == "cuda" else None
 
         ckpt_name = "model.fp16.safetensors" if variant == "fp16" else "model.safetensors"
@@ -200,22 +254,71 @@ class Local3DPipeline:
         from rembg import new_session, remove
 
         if self._rembg_session is None:
-            self._rembg_session = new_session("u2net")
+            for model_name in ("birefnet-general", "isnet-general-use", "u2net"):
+                try:
+                    self._rembg_session = new_session(model_name)
+                    break
+                except Exception:
+                    continue
         return remove(img.convert("RGB"), session=self._rembg_session)
+
+    @staticmethod
+    def _clean_and_decimate(mesh: trimesh.Trimesh, max_faces: int) -> trimesh.Trimesh:
+        import pymeshlab
+
+        ms = pymeshlab.MeshSet()
+        ms.add_mesh(
+            pymeshlab.Mesh(
+                vertex_matrix=np.asarray(mesh.vertices, dtype=np.float64),
+                face_matrix=np.asarray(mesh.faces, dtype=np.int32),
+            ),
+            "generated",
+        )
+        ms.apply_filter("meshing_remove_duplicate_faces")
+        ms.apply_filter("meshing_remove_null_faces")
+        ms.apply_filter("meshing_remove_unreferenced_vertices")
+        ms.apply_filter(
+            "compute_selection_by_small_disconnected_components_per_face",
+            nbfaceratio=0.005,
+        )
+        ms.apply_filter("compute_selection_transfer_face_to_vertex", inclusive=False)
+        ms.apply_filter("meshing_remove_selected_vertices_and_faces")
+
+        if max_faces > 0 and ms.current_mesh().face_number() > max_faces:
+            ms.apply_filter(
+                "meshing_decimation_quadric_edge_collapse",
+                targetfacenum=max_faces,
+                qualitythr=1.0,
+                preserveboundary=True,
+                boundaryweight=3.0,
+                preservenormal=True,
+                preservetopology=True,
+                planarquadric=True,
+                planarweight=0.01,
+                autoclean=True,
+            )
+
+        out = ms.current_mesh()
+        return trimesh.Trimesh(
+            vertices=np.asarray(out.vertex_matrix(), dtype=np.float32),
+            faces=np.asarray(out.face_matrix(), dtype=np.int32),
+            process=False,
+        )
 
     def generate(
         self,
         raw_views: dict[str, bytes],
         remove_bg: bool = True,
         texture_mode: str = "ai",
-        texture_size: int = 1024,
+        texture_size: int = 512,
         steps: int = 8,
         octree_resolution: int = 256,
         max_faces: int = 15000,
         model_mode: str = "fast",
         guidance_scale: float | None = None,
         normal_map: bool = False,
-    ) -> bytes:
+        seed: int | None = None,
+    ) -> tuple[bytes, int]:
         if "front" not in raw_views:
             raise ValueError("The 'front' view image is required.")
         if model_mode not in MODEL_SUBFOLDERS:
@@ -224,7 +327,12 @@ class Local3DPipeline:
             texture_mode = "ai"
 
         if guidance_scale is None:
-            guidance_scale = 7.5 if model_mode == "quality" else 5.5
+            if model_mode == "v21":
+                guidance_scale = 5.0
+            elif model_mode == "quality":
+                guidance_scale = 7.5
+            else:
+                guidance_scale = 5.5
 
         try:
             self.stage = "removing_bg"
@@ -246,7 +354,9 @@ class Local3DPipeline:
             self.progress = 30
 
             device = "cuda" if torch.cuda.is_available() else "cpu"
-            generator = torch.Generator(device=device).manual_seed(42)
+            used_seed = seed if (seed is not None and seed >= 0) else random.randint(0, 2**31 - 1)
+            generator = torch.Generator(device=device).manual_seed(used_seed)
+            num_chunks = 8000 if octree_resolution >= 512 else 20000
 
             self.stage = "generating_mesh"
 
@@ -255,17 +365,31 @@ class Local3DPipeline:
                 self.progress = 30 + int(40 * frac)
 
             with torch.inference_mode():
-                meshes = self._shape_pipe(
-                    image=shape_views,
-                    num_inference_steps=steps,
-                    guidance_scale=guidance_scale,
-                    octree_resolution=octree_resolution,
-                    num_chunks=20000,
-                    generator=generator,
-                    output_type="trimesh",
-                    callback=_on_step,
-                    callback_steps=1,
-                )
+                if model_mode == "v21":
+                    meshes = self._shape_pipe(
+                        image=shape_views["front"],
+                        num_inference_steps=steps,
+                        guidance_scale=guidance_scale,
+                        octree_resolution=octree_resolution,
+                        num_chunks=num_chunks,
+                        generator=generator,
+                        mc_algo="mc",
+                        output_type="trimesh",
+                        callback=_on_step,
+                        callback_steps=1,
+                    )
+                else:
+                    meshes = self._shape_pipe(
+                        image=shape_views,
+                        num_inference_steps=steps,
+                        guidance_scale=guidance_scale,
+                        octree_resolution=octree_resolution,
+                        num_chunks=num_chunks,
+                        generator=generator,
+                        output_type="trimesh",
+                        callback=_on_step,
+                        callback_steps=1,
+                    )
             self.progress = 72
 
             mesh: trimesh.Trimesh = meshes[0] if isinstance(meshes, (list, tuple)) else meshes
@@ -275,12 +399,7 @@ class Local3DPipeline:
 
             self.stage = "cleaning_mesh"
             self.progress = 75
-            from hy3dgen.shapegen import DegenerateFaceRemover, FaceReducer, FloaterRemover
-
-            mesh = FloaterRemover()(mesh)
-            mesh = DegenerateFaceRemover()(mesh)
-            if max_faces > 0:
-                mesh = FaceReducer()(mesh, max_facenum=max_faces)
+            mesh = self._clean_and_decimate(mesh, max_faces=max_faces)
             self.progress = 80
 
             if texture_mode == "ai":
@@ -291,13 +410,28 @@ class Local3DPipeline:
                 prompt_images = [shape_views[k] for k in ("front", "back", "left", "right") if k in shape_views]
                 mesh = self._paint_pipe(mesh, image=prompt_images)
                 mat = getattr(mesh.visual, "material", None)
-                if mat is not None and getattr(mat, "baseColorTexture", None) is not None:
-                    tex_img = mat.baseColorTexture
+                tex_img = (
+                    getattr(mat, "baseColorTexture", None)
+                    or getattr(mat, "image", None)
+                    or getattr(mesh.visual, "image", None)
+                )
+                if tex_img is not None:
                     if tex_img.width != texture_size or tex_img.height != texture_size:
                         tex_img = tex_img.resize((texture_size, texture_size), Image.Resampling.LANCZOS)
-                        mat.baseColorTexture = tex_img
-                    if normal_map:
-                        mat.normalTexture = generate_normal_map(np.asarray(tex_img.convert("RGB")))
+                    normal_tex = (
+                        generate_normal_map(np.asarray(tex_img.convert("RGB")))
+                        if normal_map
+                        else None
+                    )
+                    mesh.visual = trimesh.visual.TextureVisuals(
+                        uv=mesh.visual.uv,
+                        material=trimesh.visual.material.PBRMaterial(
+                            baseColorTexture=tex_img,
+                            normalTexture=normal_tex,
+                            metallicFactor=0.0,
+                            roughnessFactor=0.92,
+                        ),
+                    )
                 self.progress = 95
             elif texture_mode == "project":
                 self.stage = "baking_texture"
@@ -320,7 +454,7 @@ class Local3DPipeline:
             if isinstance(glb_bytes, str):
                 glb_bytes = glb_bytes.encode("utf-8")
             self.progress = 100
-            return bytes(glb_bytes)
+            return bytes(glb_bytes), used_seed
         finally:
             self.stage = "idle"
             self.progress = 0

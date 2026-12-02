@@ -3,6 +3,7 @@ dist/
 _test/
 server/.venv/
 server/Hunyuan3D-2/
+server/Hunyuan3D-2.1/
 server/__pycache__/
 server/.cache/
 *.pyc

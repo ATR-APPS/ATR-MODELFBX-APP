@@ -22,7 +22,7 @@ app.add_middleware(
     allow_origins=["*"],
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-Generation-Time"],
+    expose_headers=["X-Generation-Time", "X-Seed"],
 )
 
 pipeline = Local3DPipeline()
@@ -62,12 +62,13 @@ async def generate(
     remove_bg: bool = Form(True),
     texture_mode: str = Form("ai"),
     normal_map: bool = Form(False),
-    texture_size: int = Form(1024),
+    texture_size: int = Form(512),
     steps: int = Form(8),
     octree_resolution: int = Form(256),
     max_faces: int = Form(15000),
     model_mode: str = Form("fast"),
     guidance_scale: Optional[float] = Form(None),
+    seed: Optional[int] = Form(None),
 ) -> Response:
     if gpu_lock.locked():
         raise HTTPException(status_code=409, detail="Server is already generating a model.")
@@ -81,9 +82,9 @@ async def generate(
 
     texture_size = 512 if texture_size <= 512 else 1024
     steps = max(1, min(int(steps), 50))
-    octree_resolution = max(128, min(int(octree_resolution), 384))
+    octree_resolution = max(128, min(int(octree_resolution), 512))
     max_faces = max(0, min(int(max_faces), 200000))
-    model_mode = model_mode if model_mode in ("fast", "quality") else "fast"
+    model_mode = model_mode if model_mode in ("fast", "quality", "v21") else "fast"
     texture_mode = texture_mode if texture_mode in ("ai", "project", "none") else "ai"
     if guidance_scale is not None:
         guidance_scale = max(1.0, min(float(guidance_scale), 15.0))
@@ -91,7 +92,7 @@ async def generate(
     async with gpu_lock:
         t0 = time.perf_counter()
         try:
-            glb_bytes = await run_in_threadpool(
+            glb_bytes, used_seed = await run_in_threadpool(
                 pipeline.generate,
                 raw_views,
                 remove_bg=remove_bg,
@@ -103,6 +104,7 @@ async def generate(
                 model_mode=model_mode,
                 guidance_scale=guidance_scale,
                 normal_map=normal_map,
+                seed=seed,
             )
         except Exception as exc:
             traceback.print_exc()
@@ -112,5 +114,5 @@ async def generate(
     return Response(
         content=glb_bytes,
         media_type="model/gltf-binary",
-        headers={"X-Generation-Time": f"{elapsed:.1f}"},
+        headers={"X-Generation-Time": f"{elapsed:.1f}", "X-Seed": str(used_seed)},
     )

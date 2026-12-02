@@ -522,6 +522,14 @@ label.row { cursor: pointer; }
 .p3d-opts { display: flex; flex-direction: column; gap: 10px; }
 .p3d-seg { width: auto; min-width: 150px; }
 .p3d-seg.three { grid-template-columns: repeat(3, 1fr); }
+.p3d-seg.four { grid-template-columns: repeat(4, 1fr); }
+.p3d-seed-wrap { display: flex; align-items: center; gap: 6px; }
+.p3d-seed-wrap input {
+  width: 110px; height: 30px; padding: 0 8px; border-radius: 7px;
+  border: 1px solid var(--border); background: var(--bg); color: var(--text);
+  font: inherit; font-size: 12.5px; font-variant-numeric: tabular-nums;
+}
+.p3d-seed-wrap input:focus { outline: none; border-color: var(--border-strong); }
 .p3d-progress { font-size: 12.5px; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .p3d-bar { height: 3px; width: 100%; background: var(--border); overflow: hidden; }
 .p3d-bar-fill { height: 100%; width: 0%; background: var(--accent); transition: width 0.35s ease; }
