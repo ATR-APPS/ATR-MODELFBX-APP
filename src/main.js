@@ -952,6 +952,11 @@ async function handleColorClick(clientX, clientY) {
 }
 
 canvasEl.addEventListener('pointerdown', (e) => {
+  if (!e.isPrimary) {
+    // A second finger means pinch/pan, not a tap.
+    pointerDownPos = null;
+    return;
+  }
   if (!state.result || e.button !== 0) return;
   if (state.mode === 'paint' || state.mode === 'remove') {
     pointerDownPos = { x: e.clientX, y: e.clientY };
@@ -981,10 +986,10 @@ canvasEl.addEventListener('pointermove', (e) => {
 });
 
 window.addEventListener('pointerup', async (e) => {
-  if (!pointerDownPos || e.button !== 0) return;
+  if (!pointerDownPos || !e.isPrimary || e.button !== 0) return;
   const moved = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
   pointerDownPos = null;
-  if (moved >= 5 || !state.result) return;
+  if (moved >= (e.pointerType === 'touch' ? 10 : 5) || !state.result) return;
 
   if (state.mode === 'remove') {
     const hit = viewer.raycast(e.clientX, e.clientY);
@@ -1001,6 +1006,8 @@ window.addEventListener('pointerup', async (e) => {
     await handleColorClick(e.clientX, e.clientY);
   }
 });
+
+window.addEventListener('pointercancel', () => { pointerDownPos = null; });
 
 canvasEl.addEventListener('pointerleave', () => {
   if (state.mode === 'remove') {

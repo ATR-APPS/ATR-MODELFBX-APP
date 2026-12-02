@@ -116,7 +116,8 @@ export function createColorPicker(button, { value = '#ff3b30', onChange } = {}) 
     if (left + popW > window.innerWidth - 12) left = window.innerWidth - popW - 12;
     left = Math.max(12, left);
     let top = rect.bottom + 8;
-    if (top + popH > window.innerHeight - 12) top = Math.max(12, rect.top - popH - 8);
+    if (top + popH > window.innerHeight - 12) top = rect.top - popH - 8;
+    top = clamp(top, 12, Math.max(12, window.innerHeight - popH - 12));
     pop.style.left = `${left}px`;
     pop.style.top = `${top}px`;
   }
@@ -192,6 +193,9 @@ export function createColorPicker(button, { value = '#ff3b30', onChange } = {}) 
   window.addEventListener('pointerdown', (e) => {
     if (open && !pop.contains(e.target) && e.target !== button) close();
   });
+  const reposition = () => { if (open) position(); };
+  window.addEventListener('resize', reposition);
+  window.addEventListener('scroll', reposition, { capture: true, passive: true });
   window.addEventListener('keydown', (e) => {
     if (open && e.key === 'Escape') {
       e.stopPropagation();

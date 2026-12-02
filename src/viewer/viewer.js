@@ -226,9 +226,18 @@ export class Viewer {
   resize() {
     const { width, height } = this.canvas.parentElement.getBoundingClientRect();
     if (!width || !height) return;
+    const pixelRatio = Math.min(devicePixelRatio, 2);
+    if (this.renderer.getPixelRatio() !== pixelRatio) this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(width, height, false);
+
+    const previousFit = Math.min(1, this.camera.aspect);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    if (this.model) {
+      // Keep the model framed when the viewer gets narrower or wider (e.g. device rotation).
+      const ratio = previousFit / Math.min(1, this.camera.aspect);
+      this.camera.position.sub(this.controls.target).multiplyScalar(ratio).add(this.controls.target);
+    }
   }
 
   show(model) {
@@ -339,7 +348,8 @@ export class Viewer {
     const center = box.getCenter(new THREE.Vector3());
     this._center.copy(center);
     this._size = size;
-    const distance = (size / 2 / Math.tan((this.camera.fov * Math.PI) / 360)) * 1.05;
+    const fitAspect = Math.min(1, this.camera.aspect);
+    const distance = (size / 2 / Math.tan((this.camera.fov * Math.PI) / 360) / fitAspect) * 1.05;
 
     this.camera.near = size / 1000;
     this.camera.far = size * 100;
