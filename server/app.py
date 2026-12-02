@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import re
 import time
 import traceback
 from typing import Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
@@ -27,6 +29,24 @@ app.add_middleware(
 
 pipeline = Local3DPipeline()
 gpu_lock = asyncio.Lock()
+
+# Browsers always send the real Origin, so other websites cannot turn the server off.
+TRUSTED_ORIGIN = re.compile(r"https://atr-apps\.github\.io|http://(localhost|127\.0\.0\.1)(:\d+)?")
+
+
+def _exit_process() -> None:
+    time.sleep(0.3)  # let the response reach the browser
+    os._exit(0)
+
+
+@app.post("/shutdown")
+async def shutdown(request: Request, tasks: BackgroundTasks) -> dict:
+    if not TRUSTED_ORIGIN.fullmatch(request.headers.get("origin", "")):
+        raise HTTPException(status_code=403, detail="Origin not allowed.")
+    if gpu_lock.locked():
+        raise HTTPException(status_code=409, detail="Server is generating a model.")
+    tasks.add_task(_exit_process)
+    return {"ok": True}
 
 
 @app.get("/health")

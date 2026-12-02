@@ -2,7 +2,17 @@ import { t } from '../i18n.js';
 import { $ } from '../utils.js';
 
 const URL_STORAGE_KEY = 'atr-photo3d-url';
+const PATH_STORAGE_KEY = 'atr-photo3d-path';
 const DEFAULT_URL = 'http://127.0.0.1:8000';
+const START_TIMEOUT = 120;
+const ENABLED_STORAGE_KEY = 'atr-photo3d-enabled';
+// Seconds before warning: nothing opened on the computer / something opened but the server never answers
+const WARN_NOTHING_OPENED = 3;
+const WARN_NO_ANSWER = 30;
+const STATUS_INTERVAL = 4000;
+// Running on this computer with Vite: it can start the server itself, with no Windows link to enable
+const LOCAL_APP = import.meta.env.DEV && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+const DEFAULT_PATH = LOCAL_APP ? import.meta.env.PHOTO3D_FOLDER : '';
 const SLOTS = ['front', 'back', 'left', 'right', 'top', 'bottom'];
 
 export function createPhotoTo3D({ onModelGenerated }) {
@@ -12,8 +22,16 @@ export function createPhotoTo3D({ onModelGenerated }) {
   const cancelBtn = $('p3d-cancel');
   const statusDot = $('photo3d-dot');
   const urlInput = $('p3d-url');
-  const checkBtn = $('p3d-check');
   const serverStatus = $('p3d-server-status');
+  const startBtn = $('p3d-start');
+  const stopBtn = $('p3d-stop');
+  const pathInput = $('p3d-path');
+  const portInput = $('p3d-port');
+  const activateBtn = $('p3d-activate');
+  const serverHint = $('p3d-server-hint');
+  const notice = $('p3d-notice');
+  const noticeCommand = $('p3d-notice-command');
+  const noticeCopied = $('p3d-notice-copied');
   const slotsWrap = $('p3d-slots');
   const removeBgEl = $('p3d-remove-bg');
   const texModeWrap = $('p3d-tex-mode');
@@ -42,6 +60,9 @@ export function createPhotoTo3D({ onModelGenerated }) {
   let generating = false;
   let serverOnline = false;
   let lastHealth = null;
+  let starting = false;
+  let stopping = false;
+  let startSeconds = () => 0;
 
   function getServerUrl() {
     const raw = (urlInput.value || DEFAULT_URL).trim().replace(/\/+$/, '');
@@ -50,20 +71,255 @@ export function createPhotoTo3D({ onModelGenerated }) {
 
   try {
     urlInput.value = localStorage.getItem(URL_STORAGE_KEY) || DEFAULT_URL;
+    pathInput.value = localStorage.getItem(PATH_STORAGE_KEY) || DEFAULT_PATH;
   } catch {
     urlInput.value = DEFAULT_URL;
+    pathInput.value = DEFAULT_PATH;
   }
 
-  urlInput.addEventListener('change', () => {
+  function parseServerUrl() {
+    try {
+      return new URL(getServerUrl());
+    } catch {
+      return null;
+    }
+  }
+
+  // Only a server on this computer can be started or stopped from here
+  function isLocalServer() {
+    const url = parseServerUrl();
+    return url?.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(url.hostname);
+  }
+
+  function syncPort() {
+    const url = parseServerUrl();
+    if (url) portInput.value = url.port || (url.protocol === 'https:' ? 443 : 80);
+  }
+
+  function saveUrl() {
     try {
       localStorage.setItem(URL_STORAGE_KEY, getServerUrl());
     } catch {}
+    syncPort();
     checkHealth();
+  }
+
+  syncPort();
+  urlInput.addEventListener('change', saveUrl);
+  portInput.addEventListener('change', () => {
+    const port = Math.round(Number(portInput.value));
+    if (port >= 1024 && port <= 65535) {
+      const url = parseServerUrl() || new URL(DEFAULT_URL);
+      url.port = port;
+      urlInput.value = url.href.replace(/\/+$/, '');
+    }
+    saveUrl();
+  });
+
+  // Accepts the folder or any script inside it; null when it is not a usable Windows path
+  function getServerFolder() {
+    const folder = pathInput.value.trim().replace(/^"|"$/g, '').replaceAll('/', '\\')
+      .replace(/\\[^\\]+\.ps1$/i, '').replace(/\\+$/, '');
+    return /^[a-z]:\\[^"<>|?*:`$%]+$/i.test(folder) ? folder : null;
+  }
+
+  function showServerHint(key) {
+    serverHint.dataset.i18n = key;
+    serverHint.textContent = t(key);
+  }
+
+  showServerHint('photo3d.activateHint');
+
+  const getCommand = (folder) => `powershell -NoProfile -ExecutionPolicy Bypass -File "${folder}\\launcher.ps1" -Install`;
+
+  // Resolves to false when the folder does not contain the server
+  async function launchServer(folder, port) {
+    if (!LOCAL_APP) {
+      const link = document.createElement('a');
+      link.href = `atr-photo3d://start?port=${port}`;
+      link.click();
+      return true;
+    }
+    const res = await fetch('/__photo3d/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ folder, port }),
+    });
+    if (res.status === 404) return false;
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return true;
+  }
+
+  pathInput.addEventListener('change', () => {
+    const folder = getServerFolder();
+    if (folder) pathInput.value = folder;
+    try {
+      localStorage.setItem(PATH_STORAGE_KEY, folder || '');
+    } catch {}
+    showServerHint(folder ? 'photo3d.activateHint' : 'photo3d.pathInvalid');
+  });
+
+  activateBtn.addEventListener('click', async () => {
+    const folder = getServerFolder();
+    if (!folder) {
+      showServerHint('photo3d.pathInvalid');
+      pathInput.focus();
+      return;
+    }
+    const command = getCommand(folder);
+    try {
+      await navigator.clipboard.writeText(command);
+      showServerHint('photo3d.copied');
+    } catch {
+      delete serverHint.dataset.i18n;
+      serverHint.textContent = command;
+    }
+  });
+
+  let startRun = 0;
+  let somethingOpened = false;
+
+  // The browser prompt or the server window takes the focus; if neither does, the link is not enabled
+  window.addEventListener('blur', () => { somethingOpened = true; });
+
+  function wasEnabledBefore() {
+    try {
+      return localStorage.getItem(ENABLED_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  function cancelStart() {
+    notice.hidden = true;
+    startRun++;
+    starting = false;
+    renderServerStatus();
+  }
+
+  $('p3d-notice-close').addEventListener('click', cancelStart);
+  $('p3d-notice-retry').addEventListener('click', () => {
+    cancelStart();
+    startBtn.click();
+  });
+  $('p3d-notice-copy').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(noticeCommand.textContent);
+      noticeCopied.textContent = t('photo3d.copied');
+    } catch {
+      getSelection().selectAllChildren(noticeCommand);
+    }
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || notice.hidden) return;
+    e.stopPropagation();
+    cancelStart();
+  }, true);
+
+  startBtn.addEventListener('click', async () => {
+    if (starting || !isLocalServer()) return;
+    const folder = getServerFolder();
+    const askForFolder = (hint) => {
+      selectTab('server');
+      showServerHint(hint);
+      pathInput.focus();
+    };
+    if (!folder) {
+      askForFolder('photo3d.pathInvalid');
+      return;
+    }
+
+    const run = ++startRun;
+    starting = true;
+    startBtn.disabled = true;
+    somethingOpened = false;
+    try {
+      if (!(await launchServer(folder, Number(parseServerUrl().port) || 80))) {
+        starting = false;
+        renderServerStatus();
+        askForFolder('photo3d.folderNotFound');
+        return;
+      }
+    } catch {
+      starting = false;
+      renderServerStatus();
+      serverStatus.textContent = t('photo3d.startFailed');
+      return;
+    }
+    showServerHint('photo3d.activateHint');
+
+    const begin = Date.now();
+    const elapsed = () => Math.floor((Date.now() - begin) / 1000);
+    let warned = false;
+    const timer = setInterval(() => {
+      if (run !== startRun) return;
+      renderServerStatus();
+      const limit = somethingOpened || wasEnabledBefore() ? WARN_NO_ANSWER : WARN_NOTHING_OPENED;
+      if (LOCAL_APP || warned || serverOnline || elapsed() < limit) return;
+      warned = true;
+      noticeCommand.textContent = getCommand(folder);
+      noticeCopied.textContent = '';
+      notice.hidden = false;
+      $('p3d-notice-copy').focus();
+    }, 1000);
+    startSeconds = elapsed;
+    renderServerStatus();
+    while (run === startRun && elapsed() < START_TIMEOUT && !(await probeServer())) {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+    clearInterval(timer);
+    if (run !== startRun) return;
+    starting = false;
+    if (serverOnline) {
+      notice.hidden = true;
+      if (!LOCAL_APP) {
+        try {
+          localStorage.setItem(ENABLED_STORAGE_KEY, '1');
+        } catch {}
+      }
+    }
+    renderServerStatus();
+    if (!serverOnline) serverStatus.textContent = t('photo3d.startFailed');
+  });
+
+  stopBtn.addEventListener('click', async () => {
+    if (stopping || generating || !isLocalServer()) return;
+    stopping = true;
+    renderServerStatus();
+    let failure = 'photo3d.stopFailed';
+    try {
+      const res = await fetch(`${getServerUrl()}/shutdown`, { method: 'POST', signal: AbortSignal.timeout(5000) });
+      if (res.status === 409) failure = 'photo3d.stopBusy';
+      if (res.ok) {
+        for (let i = 0; i < 10 && (await probeServer()); i++) {
+          await new Promise((resolve) => setTimeout(resolve, 500));
+        }
+      }
+    } catch {
+      await probeServer();
+    }
+    stopping = false;
+    renderServerStatus();
+    if (serverOnline) serverStatus.textContent = t(failure);
   });
 
   function renderServerStatus() {
     statusDot.classList.toggle('on', serverOnline);
     statusDot.classList.toggle('off', !serverOnline);
+    startBtn.hidden = serverOnline || !isLocalServer();
+    startBtn.disabled = starting || generating;
+    stopBtn.hidden = !serverOnline || !isLocalServer();
+    stopBtn.disabled = stopping || generating;
+    if (stopping) {
+      serverStatus.textContent = t('photo3d.stopping');
+      serverStatus.classList.remove('online', 'offline');
+      return;
+    }
+    if (starting && !serverOnline) {
+      serverStatus.textContent = t('photo3d.starting', { seconds: startSeconds() });
+      serverStatus.classList.remove('online', 'offline');
+      return;
+    }
     if (serverOnline && lastHealth) {
       const gpu = lastHealth.gpu ? `${lastHealth.gpu}${lastHealth.vram_gb ? ` (${lastHealth.vram_gb} GB)` : ''}` : 'CPU';
       serverStatus.textContent = t('photo3d.serverOnline', { gpu });
@@ -76,9 +332,7 @@ export function createPhotoTo3D({ onModelGenerated }) {
     }
   }
 
-  async function checkHealth() {
-    serverStatus.textContent = t('photo3d.serverChecking');
-    serverStatus.classList.remove('online', 'offline');
+  async function probeServer() {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 3000);
@@ -91,6 +345,15 @@ export function createPhotoTo3D({ onModelGenerated }) {
       lastHealth = null;
       serverOnline = false;
     }
+    return serverOnline;
+  }
+
+  async function checkHealth() {
+    if (!starting && !stopping) {
+      serverStatus.textContent = t('photo3d.serverChecking');
+      serverStatus.classList.remove('online', 'offline');
+    }
+    await probeServer();
     renderServerStatus();
     updateGenerateState();
   }
@@ -132,9 +395,10 @@ export function createPhotoTo3D({ onModelGenerated }) {
     generating = active;
     closeBtn.disabled = active;
     cancelBtn.disabled = active;
-    checkBtn.disabled = active;
-    urlInput.disabled = active;
-    for (const btn of slotsWrap.querySelectorAll('.p3d-clear')) btn.disabled = active;
+    for (const el of [urlInput, pathInput, portInput]) el.disabled = active;
+    startBtn.disabled = active || starting;
+    stopBtn.disabled = active || stopping;
+    for (const btn of slotsWrap.querySelectorAll('.p3d-clear, .p3d-paste')) btn.disabled = active;
     updateGenerateState();
   }
 
@@ -149,15 +413,75 @@ export function createPhotoTo3D({ onModelGenerated }) {
     progressEl.textContent = '';
   }
 
-  // Wire slot inputs and drag-and-drop
+  // Pasting goes to the slot under the mouse, otherwise to the last one clicked or focused
+  let selectedSlot = 'front';
+  let hoveredSlot = null;
+
+  function renderPasteTarget() {
+    const target = hoveredSlot || selectedSlot;
+    for (const el of slotsWrap.children) el.classList.toggle('selected', el.dataset.slot === target);
+  }
+
+  function pasteImage(slot, file) {
+    selectedSlot = slot;
+    progressEl.textContent = file ? '' : t('photo3d.pasteEmpty');
+    if (file) setSlotFile(slot, file);
+    renderPasteTarget();
+  }
+
+  async function pasteFromClipboard(slot) {
+    try {
+      for (const item of await navigator.clipboard.read()) {
+        const type = item.types.find((name) => name.startsWith('image/'));
+        if (!type) continue;
+        const blob = await item.getType(type);
+        if (!generating) pasteImage(slot, new File([blob], `${slot}.${type.split('/')[1]}`, { type }));
+        return;
+      }
+      if (!generating) pasteImage(slot, null);
+    } catch {
+      if (!generating) progressEl.textContent = t('photo3d.pasteBlocked');
+    }
+  }
+
+  window.addEventListener('paste', (e) => {
+    if (modal.hidden || generating) return;
+    const image = [...(e.clipboardData?.files || [])].find((f) => f.type.startsWith('image/'));
+    if (!image && e.target.closest?.('input')) return;
+    e.preventDefault();
+    pasteImage(hoveredSlot || selectedSlot, image);
+  });
+
+  // Wire slot inputs, paste and drag-and-drop
   for (const slot of SLOTS) {
     const slotEl = slotsWrap.querySelector(`.p3d-slot[data-slot="${slot}"]`);
     const inputEl = slotEl.querySelector('input[type="file"]');
     const clearBtn = slotEl.querySelector('.p3d-clear');
 
     slotEl.addEventListener('click', (e) => {
-      if (generating || e.target.closest('.p3d-clear')) return;
+      if (generating || e.target.closest('.p3d-clear, .p3d-paste')) return;
       inputEl.click();
+    });
+    slotEl.addEventListener('keydown', (e) => {
+      if (e.target !== slotEl || (e.key !== 'Enter' && e.key !== ' ')) return;
+      e.preventDefault();
+      if (!generating) inputEl.click();
+    });
+    slotEl.addEventListener('focusin', () => {
+      selectedSlot = slot;
+      renderPasteTarget();
+    });
+    slotEl.addEventListener('pointerenter', (e) => {
+      if (e.pointerType !== 'mouse') return;
+      hoveredSlot = slot;
+      renderPasteTarget();
+    });
+    slotEl.addEventListener('pointerleave', () => {
+      hoveredSlot = null;
+      renderPasteTarget();
+    });
+    slotEl.querySelector('.p3d-paste').addEventListener('click', () => {
+      if (!generating) pasteFromClipboard(slot);
     });
 
     inputEl.addEventListener('change', () => {
@@ -203,6 +527,8 @@ export function createPhotoTo3D({ onModelGenerated }) {
     });
   }
 
+  renderPasteTarget();
+
   // Prevent drops anywhere on the modal from triggering the background model dropper
   for (const evt of ['dragenter', 'dragover', 'drop']) {
     modal.addEventListener(evt, (e) => {
@@ -216,6 +542,17 @@ export function createPhotoTo3D({ onModelGenerated }) {
       btn.classList.toggle('on', btn.dataset[attr] === String(value));
     }
   }
+
+  const tabs = $('p3d-tabs').querySelectorAll('button');
+  function selectTab(name) {
+    for (const tab of tabs) {
+      const active = tab.dataset.tab === name;
+      tab.classList.toggle('on', active);
+      tab.setAttribute('aria-selected', String(active));
+      $(`p3d-${tab.dataset.tab}`).hidden = !active;
+    }
+  }
+  for (const tab of tabs) tab.addEventListener('click', () => selectTab(tab.dataset.tab));
 
   for (const btn of modeWrap.querySelectorAll('button')) {
     btn.addEventListener('click', () => {
@@ -371,7 +708,6 @@ export function createPhotoTo3D({ onModelGenerated }) {
   openBtn.addEventListener('click', open);
   closeBtn.addEventListener('click', close);
   cancelBtn.addEventListener('click', close);
-  checkBtn.addEventListener('click', checkHealth);
   modal.addEventListener('click', (e) => {
     if (e.target === modal) close();
   });
@@ -380,6 +716,14 @@ export function createPhotoTo3D({ onModelGenerated }) {
   });
 
   checkHealth();
+
+  // Keep the status up to date while the window is open; render only on changes to preserve messages
+  setInterval(async () => {
+    if (modal.hidden || document.hidden || starting || stopping || generating) return;
+    const before = serverOnline;
+    await probeServer();
+    if (serverOnline !== before && !starting && !stopping) renderServerStatus();
+  }, STATUS_INTERVAL);
 
   return {
     refreshTranslations() {
