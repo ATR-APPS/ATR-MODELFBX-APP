@@ -294,7 +294,7 @@
               <input type="file" accept="image/*" hidden>
               <div class="p3d-placeholder">
                 <span class="p3d-slot-name" data-i18n="photo3d.slot.left"></span>
-                <span class="p3d-slot-tag" data-i18n="photo3d.optional"></span>
+                <span class="p3d-slot-tag" data-i18n="photo3d.facesRight"></span>
               </div>
               <img class="p3d-preview" alt="" hidden>
               <button type="button" class="p3d-paste" data-i18n-title="photo3d.paste" data-i18n-label="photo3d.paste"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 3h6v4H9z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></button>
@@ -304,7 +304,7 @@
               <input type="file" accept="image/*" hidden>
               <div class="p3d-placeholder">
                 <span class="p3d-slot-name" data-i18n="photo3d.slot.right"></span>
-                <span class="p3d-slot-tag" data-i18n="photo3d.optional"></span>
+                <span class="p3d-slot-tag" data-i18n="photo3d.facesLeft"></span>
               </div>
               <img class="p3d-preview" alt="" hidden>
               <button type="button" class="p3d-paste" data-i18n-title="photo3d.paste" data-i18n-label="photo3d.paste"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 3h6v4H9z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></button>
@@ -391,9 +391,10 @@
             </div>
             <div id="p3d-tex-row" class="row">
               <span data-i18n="photo3d.texSize"></span>
-              <div id="p3d-tex-size" class="seg two p3d-seg" role="radiogroup">
-                <button type="button" data-size="512" class="on">512</button>
-                <button type="button" data-size="1024">1024</button>
+              <div id="p3d-tex-size" class="seg three p3d-seg" role="radiogroup">
+                <button type="button" data-size="512">512</button>
+                <button type="button" data-size="1024" class="on">1024</button>
+                <button type="button" data-size="2048">2048</button>
               </div>
             </div>
             <label id="p3d-normal-row" class="row">

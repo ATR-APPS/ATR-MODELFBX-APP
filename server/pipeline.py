@@ -30,6 +30,28 @@ MODEL_SUBFOLDERS = {
 }
 
 
+# In the app "left" is the photo taken from the viewer's left (the subject faces right, camera at -X),
+# the same convention as texture_bake.VIEW_AXES. Hunyuan3D-2mv names the sides the other way round.
+SHAPE_VIEW_NAMES = {"front": "front", "back": "back", "left": "right", "right": "left"}
+
+
+def _with_smooth_normals(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
+    """Set vertex normals shared across UV seams; without them viewers draw every triangle flat."""
+    verts = np.asarray(mesh.vertices, dtype=np.float64)
+    faces = np.asarray(mesh.faces)
+    _, weld = np.unique(verts.astype(np.float32), axis=0, return_inverse=True)
+    weld = weld.reshape(-1)
+    tri = verts[faces]
+    face_normals = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])  # length = area weight
+    total = np.zeros((weld.max() + 1, 3))
+    for corner in range(3):
+        np.add.at(total, weld[faces[:, corner]], face_normals)
+    normals = total[weld]
+    length = np.linalg.norm(normals, axis=1, keepdims=True)
+    normals = np.where(length > 1e-20, normals / np.maximum(length, 1e-20), [0.0, 1.0, 0.0])
+    return trimesh.Trimesh(vertices=verts, faces=faces, vertex_normals=normals, visual=mesh.visual, process=False)
+
+
 def _ensure_hy3dgen_on_path() -> None:
     for p in (str(SERVER_DIR), str(HUNYUAN_DIR)):
         if Path(p).exists() and p not in sys.path:
@@ -285,16 +307,18 @@ class Local3DPipeline:
         ms.apply_filter("meshing_remove_selected_vertices_and_faces")
 
         if max_faces > 0 and ms.current_mesh().face_number() > max_faces:
+            # Remove the voxel stair-steps first, or the few remaining triangles are spent on them
+            ms.apply_filter("apply_coord_taubin_smoothing", lambda_=0.5, mu=-0.53, stepsmoothnum=20)
             ms.apply_filter(
                 "meshing_decimation_quadric_edge_collapse",
                 targetfacenum=max_faces,
-                qualitythr=1.0,
+                qualitythr=0.5,
                 preserveboundary=True,
                 boundaryweight=3.0,
                 preservenormal=True,
                 preservetopology=True,
                 planarquadric=True,
-                planarweight=0.01,
+                planarweight=0.001,
                 autoclean=True,
             )
 
@@ -380,7 +404,7 @@ class Local3DPipeline:
                     )
                 else:
                     meshes = self._shape_pipe(
-                        image=shape_views,
+                        image={SHAPE_VIEW_NAMES[k]: v for k, v in shape_views.items()},
                         num_inference_steps=steps,
                         guidance_scale=guidance_scale,
                         octree_resolution=octree_resolution,
@@ -450,7 +474,7 @@ class Local3DPipeline:
 
             self.stage = "exporting"
             self.progress = 97
-            glb_bytes = mesh.export(file_type="glb")
+            glb_bytes = _with_smooth_normals(mesh).export(file_type="glb", include_normals=True)
             if isinstance(glb_bytes, str):
                 glb_bytes = glb_bytes.encode("utf-8")
             self.progress = 100

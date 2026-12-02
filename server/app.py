@@ -82,7 +82,7 @@ async def generate(
     remove_bg: bool = Form(True),
     texture_mode: str = Form("ai"),
     normal_map: bool = Form(False),
-    texture_size: int = Form(512),
+    texture_size: int = Form(1024),
     steps: int = Form(8),
     octree_resolution: int = Form(256),
     max_faces: int = Form(15000),
@@ -100,7 +100,7 @@ async def generate(
             if data:
                 raw_views[name] = data
 
-    texture_size = 512 if texture_size <= 512 else 1024
+    texture_size = 512 if texture_size <= 512 else 1024 if texture_size <= 1024 else 2048
     steps = max(1, min(int(steps), 50))
     octree_resolution = max(128, min(int(octree_resolution), 512))
     max_faces = max(0, min(int(max_faces), 200000))

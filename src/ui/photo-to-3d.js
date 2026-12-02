@@ -53,7 +53,7 @@ export function createPhotoTo3D({ onModelGenerated }) {
 
   let modelMode = 'fast';
   let textureMode = 'ai';
-  let textureSize = 512;
+  let textureSize = 1024;
   let octreeRes = 256;
   let maxFaces = 15000;
   let steps = 8;
