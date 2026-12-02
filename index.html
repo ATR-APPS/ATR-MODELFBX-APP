@@ -138,6 +138,14 @@
         </div>
         <div id="status" class="status" hidden></div>
         <div id="viewer-tools" class="viewer-tools" hidden>
+          <select id="light-mode" class="tool tool-select" data-i18n-label="viewer.lighting">
+            <option value="studio" data-i18n="viewer.light.studio"></option>
+            <option value="unlit" data-i18n="viewer.light.unlit"></option>
+            <option value="soft" data-i18n="viewer.light.soft"></option>
+            <option value="daylight" data-i18n="viewer.light.daylight"></option>
+            <option value="dramatic" data-i18n="viewer.light.dramatic"></option>
+          </select>
+          <label id="shadows-wrap" class="tool"><input id="shadows" type="checkbox" checked> <span data-i18n="viewer.shadows"></span></label>
           <label class="tool"><input id="wire" type="checkbox"> <span data-i18n="viewer.wire"></span></label>
           <button id="fit" class="tool" data-i18n="viewer.fit" data-i18n-title="viewer.fitTitle"></button>
         </div>
@@ -307,16 +315,49 @@
             <img class="p3d-preview" alt="" hidden>
             <button type="button" class="p3d-clear" hidden>×</button>
           </div>
+          <div class="p3d-slot" data-slot="top">
+            <input type="file" accept="image/*" hidden>
+            <div class="p3d-placeholder">
+              <span class="p3d-slot-name" data-i18n="photo3d.slot.top"></span>
+              <span class="p3d-slot-tag" data-i18n="photo3d.optional"></span>
+            </div>
+            <img class="p3d-preview" alt="" hidden>
+            <button type="button" class="p3d-clear" hidden>×</button>
+          </div>
+          <div class="p3d-slot" data-slot="bottom">
+            <input type="file" accept="image/*" hidden>
+            <div class="p3d-placeholder">
+              <span class="p3d-slot-name" data-i18n="photo3d.slot.bottom"></span>
+              <span class="p3d-slot-tag" data-i18n="photo3d.optional"></span>
+            </div>
+            <img class="p3d-preview" alt="" hidden>
+            <button type="button" class="p3d-clear" hidden>×</button>
+          </div>
         </div>
 
         <div class="p3d-opts">
+          <div class="row">
+            <span data-i18n="photo3d.mode"></span>
+            <div id="p3d-mode" class="seg two p3d-seg" role="radiogroup">
+              <button type="button" data-mode="fast" class="on" data-i18n="photo3d.modeFast"></button>
+              <button type="button" data-mode="quality" data-i18n="photo3d.modeQuality"></button>
+            </div>
+          </div>
           <label class="row">
             <span data-i18n="photo3d.removeBg"></span>
             <input id="p3d-remove-bg" type="checkbox" class="switch" checked>
           </label>
-          <label class="row">
-            <span data-i18n="photo3d.texture"></span>
-            <input id="p3d-texture" type="checkbox" class="switch" checked>
+          <div class="row">
+            <span data-i18n="photo3d.texMode"></span>
+            <div id="p3d-tex-mode" class="seg three p3d-seg" role="radiogroup">
+              <button type="button" data-texmode="ai" class="on" data-i18n="photo3d.texAI"></button>
+              <button type="button" data-texmode="project" data-i18n="photo3d.texProject"></button>
+              <button type="button" data-texmode="none" data-i18n="photo3d.texNone"></button>
+            </div>
+          </div>
+          <label id="p3d-normal-row" class="row">
+            <span data-i18n="photo3d.normalMap"></span>
+            <input id="p3d-normal-map" type="checkbox" class="switch">
           </label>
           <div id="p3d-tex-row" class="row">
             <span data-i18n="photo3d.texSize"></span>
@@ -344,9 +385,9 @@
           <div class="row">
             <span data-i18n="photo3d.steps"></span>
             <div id="p3d-steps" class="seg three p3d-seg" role="radiogroup">
-              <button type="button" data-steps="5">5</button>
-              <button type="button" data-steps="12" class="on">12</button>
+              <button type="button" data-steps="8" class="on">8</button>
               <button type="button" data-steps="20">20</button>
+              <button type="button" data-steps="35">35</button>
             </div>
           </div>
         </div>

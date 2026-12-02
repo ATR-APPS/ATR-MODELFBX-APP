@@ -89,6 +89,9 @@ main { flex: 1; display: flex; flex-direction: column; gap: 14px; min-height: 0;
 }
 .tool:hover { border-color: var(--border-strong); }
 .tool input { accent-color: var(--accent); margin: 0; }
+.tool-select {
+  appearance: auto; padding: 5px 8px;
+}
 .viewer-info {
   position: absolute; left: 12px; top: 12px; z-index: 1;
   background: var(--bg);
@@ -456,7 +459,7 @@ label.row { cursor: pointer; }
   background: rgba(0, 0, 0, 0.72); backdrop-filter: blur(4px);
 }
 .modal {
-  width: 100%; max-width: 540px; max-height: 92vh;
+  width: 100%; max-width: 580px; max-height: 92vh;
   display: flex; flex-direction: column;
   background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius);
   overflow: hidden;
@@ -494,7 +497,7 @@ label.row { cursor: pointer; }
 .p3d-server-status.online { color: #34c759; }
 .p3d-server-status.offline { color: var(--warn-text); }
 
-.p3d-slots { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.p3d-slots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .p3d-slot {
   position: relative; aspect-ratio: 4 / 3;
   border: 1px dashed var(--border-strong); border-radius: 8px;

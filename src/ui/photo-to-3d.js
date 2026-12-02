@@ -3,7 +3,7 @@ import { $ } from '../utils.js';
 
 const URL_STORAGE_KEY = 'atr-photo3d-url';
 const DEFAULT_URL = 'http://127.0.0.1:8000';
-const SLOTS = ['front', 'back', 'left', 'right'];
+const SLOTS = ['front', 'back', 'left', 'right', 'top', 'bottom'];
 
 export function createPhotoTo3D({ onModelGenerated }) {
   const modal = $('photo3d-modal');
@@ -16,8 +16,10 @@ export function createPhotoTo3D({ onModelGenerated }) {
   const serverStatus = $('p3d-server-status');
   const slotsWrap = $('p3d-slots');
   const removeBgEl = $('p3d-remove-bg');
-  const textureEl = $('p3d-texture');
+  const texModeWrap = $('p3d-tex-mode');
+  const normalMapEl = $('p3d-normal-map');
   const texSizeWrap = $('p3d-tex-size');
+  const modeWrap = $('p3d-mode');
   const detailWrap = $('p3d-detail');
   const facesWrap = $('p3d-faces');
   const stepsWrap = $('p3d-steps');
@@ -26,13 +28,15 @@ export function createPhotoTo3D({ onModelGenerated }) {
   const progressFill = $('p3d-bar-fill');
   const generateBtn = $('p3d-generate');
 
-  const files = { front: null, back: null, left: null, right: null };
-  const previewUrls = { front: null, back: null, left: null, right: null };
+  const files = { front: null, back: null, left: null, right: null, top: null, bottom: null };
+  const previewUrls = { front: null, back: null, left: null, right: null, top: null, bottom: null };
 
+  let modelMode = 'fast';
+  let textureMode = 'ai';
   let textureSize = 1024;
   let octreeRes = 256;
   let maxFaces = 15000;
-  let steps = 12;
+  let steps = 8;
   let generating = false;
   let serverOnline = false;
   let lastHealth = null;
@@ -205,6 +209,28 @@ export function createPhotoTo3D({ onModelGenerated }) {
     });
   }
 
+  function selectSegButton(wrap, attr, value) {
+    for (const btn of wrap.querySelectorAll('button')) {
+      btn.classList.toggle('on', btn.dataset[attr] === String(value));
+    }
+  }
+
+  for (const btn of modeWrap.querySelectorAll('button')) {
+    btn.addEventListener('click', () => {
+      modelMode = btn.dataset.mode;
+      selectSegButton(modeWrap, 'mode', modelMode);
+      if (modelMode === 'quality') {
+        steps = 35;
+        octreeRes = 384;
+      } else {
+        steps = 8;
+        octreeRes = 256;
+      }
+      selectSegButton(stepsWrap, 'steps', steps);
+      selectSegButton(detailWrap, 'res', octreeRes);
+    });
+  }
+
   for (const btn of texSizeWrap.querySelectorAll('button')) {
     btn.addEventListener('click', () => {
       textureSize = Number(btn.dataset.size);
@@ -241,9 +267,15 @@ export function createPhotoTo3D({ onModelGenerated }) {
     });
   }
 
-  textureEl.addEventListener('change', () => {
-    $('p3d-tex-row').hidden = !textureEl.checked;
-  });
+  for (const btn of texModeWrap.querySelectorAll('button')) {
+    btn.addEventListener('click', () => {
+      textureMode = btn.dataset.texmode;
+      selectSegButton(texModeWrap, 'texmode', textureMode);
+      const hasTex = textureMode !== 'none';
+      $('p3d-tex-row').hidden = !hasTex;
+      $('p3d-normal-row').hidden = !hasTex;
+    });
+  }
 
   generateBtn.addEventListener('click', async () => {
     if (generating || !files.front) return;
@@ -284,7 +316,9 @@ export function createPhotoTo3D({ onModelGenerated }) {
         if (files[slot]) form.append(slot, files[slot]);
       }
       form.append('remove_bg', String(removeBgEl.checked));
-      form.append('texture', String(textureEl.checked));
+      form.append('texture_mode', textureMode);
+      form.append('normal_map', String(normalMapEl.checked));
+      form.append('model_mode', modelMode);
       form.append('texture_size', String(textureSize));
       form.append('octree_resolution', String(octreeRes));
       form.append('max_faces', String(maxFaces));

@@ -113,13 +113,14 @@ export class TextureStore {
   getMaterialFromHit(hit) {
     const mat = hit?.object?.material;
     if (!mat) return null;
-    if (!Array.isArray(mat)) return mat;
+    const unwrap = (m) => m?.userData?._origMat || m;
+    if (!Array.isArray(mat)) return unwrap(mat);
     const groups = hit.object.geometry?.groups || [];
     const idx = (hit.faceIndex ?? 0) * 3;
     for (const g of groups) {
-      if (idx >= g.start && idx < g.start + g.count) return mat[g.materialIndex ?? 0] || mat[0];
+      if (idx >= g.start && idx < g.start + g.count) return unwrap(mat[g.materialIndex ?? 0] || mat[0]);
     }
-    return mat[0];
+    return unwrap(mat[0]);
   }
 
   findImageForMaterial(result, threeMat) {

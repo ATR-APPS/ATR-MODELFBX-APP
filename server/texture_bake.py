@@ -32,17 +32,53 @@ VIEW_AXES: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] = {
         np.array([0.0, 1.0, 0.0], dtype=np.float32),
         np.array([1.0, 0.0, 0.0], dtype=np.float32),
     ),
+    "top": (
+        np.array([1.0, 0.0, 0.0], dtype=np.float32),
+        np.array([0.0, 0.0, -1.0], dtype=np.float32),
+        np.array([0.0, 1.0, 0.0], dtype=np.float32),
+    ),
+    "bottom": (
+        np.array([1.0, 0.0, 0.0], dtype=np.float32),
+        np.array([0.0, 0.0, 1.0], dtype=np.float32),
+        np.array([0.0, -1.0, 0.0], dtype=np.float32),
+    ),
 }
 
 
+def generate_normal_map(tex_rgb: np.ndarray, strength: float = 0.55) -> Image.Image:
+    """Generate a subtle tangent-space normal map from texture luminance gradients."""
+    gray = cv2.cvtColor(tex_rgb, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255.0
+    gray = cv2.GaussianBlur(gray, (3, 3), 0.7)
+    dx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3) * strength
+    dy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3) * strength
+    nx = -dx
+    ny = -dy
+    nz = np.ones_like(gray, dtype=np.float32)
+    norm = np.sqrt(nx * nx + ny * ny + nz * nz) + 1e-8
+    n_rgb = np.stack(
+        [
+            ((nx / norm) * 0.5 + 0.5) * 255.0,
+            ((ny / norm) * 0.5 + 0.5) * 255.0,
+            ((nz / norm) * 0.5 + 0.5) * 255.0,
+        ],
+        axis=-1,
+    )
+    return Image.fromarray(np.clip(n_rgb, 0.0, 255.0).astype(np.uint8), mode="RGB")
+
+
 def _crop_foreground_rgba(img: Image.Image) -> np.ndarray:
-    """Return RGBA uint8 array cropped tightly around non-transparent pixels."""
-    rgba = np.asarray(img.convert("RGBA"), dtype=np.uint8)
+    """Return RGBA uint8 array cropped tightly around non-transparent pixels with 3px edge erosion."""
+    rgba = np.asarray(img.convert("RGBA"), dtype=np.uint8).copy()
     alpha = rgba[:, :, 3]
     ys, xs = np.where(alpha > 20)
     if len(xs) == 0 or len(ys) == 0:
         return rgba
-    return rgba[ys.min() : ys.max() + 1, xs.min() : xs.max() + 1]
+    cropped = rgba[ys.min() : ys.max() + 1, xs.min() : xs.max() + 1]
+    # Erode alpha slightly to avoid silhouette edge-bleeding from background
+    kernel = np.ones((5, 5), dtype=np.uint8)
+    eroded = cv2.erode(cropped[:, :, 3], kernel, iterations=1)
+    cropped[:, :, 3] = np.where(eroded > 128, cropped[:, :, 3], 0)
+    return cropped
 
 
 def _rasterize_triangle_ids(
@@ -134,7 +170,8 @@ def bake_multiview_texture(
     mesh: trimesh.Trimesh,
     views: dict[str, Image.Image],
     texture_size: int = 1024,
-    zbuf_size: int = 512,
+    zbuf_size: int = 1024,
+    normal_map: bool = False,
 ) -> trimesh.Trimesh:
     """UV-unwrap a mesh with xatlas and project multi-view images onto its texture."""
     if not views:
@@ -185,8 +222,7 @@ def bake_multiview_texture(
     n_len = np.linalg.norm(texel_norm, axis=1, keepdims=True)
     texel_norm = texel_norm / np.maximum(n_len, 1e-8)
 
-    accum_rgb = np.zeros((len(xs), 3), dtype=np.float32)
-    accum_w = np.zeros(len(xs), dtype=np.float32)
+    view_samples: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
 
     for view_name, pil_img in views.items():
         axes = VIEW_AXES.get(view_name)
@@ -246,20 +282,34 @@ def bake_multiview_texture(
         zpy = np.clip(np.round(v_view * (zbuf_size - 1)).astype(np.int32), 0, zbuf_size - 1)
         front_z = z_buffer[zpy, zpx]
 
-        visible = (tnz > 0.15) & (tz >= front_z - 0.03 * z_span)
+        visible = (tnz > 0.25) & (tz >= front_z - 0.02 * z_span)
         vis_idx = np.where(visible)[0]
         if len(vis_idx) == 0:
             continue
 
         rgb, alpha = _sample_bilinear_rgba(rgba_crop, u_view[vis_idx], v_view[vis_idx])
-        fg = alpha > 128.0
+        fg = alpha > 160.0
         if not np.any(fg):
             continue
 
         sel = vis_idx[fg]
-        w = np.power(np.clip(tnz[sel], 0.0, 1.0), 3.0)
-        accum_rgb[sel] += rgb[fg] * w[:, None]
-        accum_w[sel] += w
+        w = np.power(np.clip(tnz[sel], 0.0, 1.0), 8.0)
+        view_samples.append((sel, rgb[fg], w))
+
+    # Dominant-view blending: keep only views within 35% of the best view weight per texel
+    max_w = np.zeros(len(xs), dtype=np.float32)
+    for sel, _rgb, w in view_samples:
+        np.maximum.at(max_w, sel, w)
+
+    accum_rgb = np.zeros((len(xs), 3), dtype=np.float32)
+    accum_w = np.zeros(len(xs), dtype=np.float32)
+    for sel, rgb, w in view_samples:
+        keep = w >= (0.35 * max_w[sel])
+        if np.any(keep):
+            ksel = sel[keep]
+            kw = w[keep]
+            accum_rgb[ksel] += rgb[keep] * kw[:, None]
+            accum_w[ksel] += kw
 
     tex_rgb = np.zeros((texture_size, texture_size, 3), dtype=np.uint8)
     painted = accum_w > 1e-5
@@ -280,8 +330,10 @@ def bake_multiview_texture(
         tex_rgb = cv2.cvtColor(inpainted_bgr, cv2.COLOR_BGR2RGB)
 
     tex_img = Image.fromarray(tex_rgb, mode="RGB")
+    normal_img = generate_normal_map(tex_rgb) if normal_map else None
     material = trimesh.visual.material.PBRMaterial(
         baseColorTexture=tex_img,
+        normalTexture=normal_img,
         metallicFactor=0.0,
         roughnessFactor=0.85,
     )

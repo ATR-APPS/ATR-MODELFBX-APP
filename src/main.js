@@ -102,6 +102,7 @@ const textureStore = new TextureStore({
       image.thumbEl.src = url;
     }
     if (image.editedDotEl) image.editedDotEl.hidden = !image.edited;
+    viewer.syncUnlitMaterials();
     updateTextureEstimates();
     updatePaintHistoryButtons();
     if (state.format === 'bbmodel') {
@@ -708,6 +709,37 @@ const clampPixels = (value) => Math.max(1, Math.min(8192, Math.round(Number(valu
 
 $('fit').onclick = () => viewer.fit();
 $('wire').onchange = (event) => viewer.setWireframe(event.target.checked);
+
+const lightSelect = $('light-mode');
+const shadowsCheck = $('shadows');
+const shadowsWrap = $('shadows-wrap');
+
+function syncShadowToggleVisibility() {
+  const noShadows = lightSelect.value === 'unlit' || lightSelect.value === 'soft';
+  shadowsWrap.hidden = noShadows;
+}
+
+try {
+  const savedLight = localStorage.getItem('atr-viewer-light');
+  if (savedLight) lightSelect.value = savedLight;
+  const savedShadows = localStorage.getItem('atr-viewer-shadows');
+  if (savedShadows !== null) shadowsCheck.checked = savedShadows === 'true';
+} catch {}
+
+viewer.setLighting(lightSelect.value);
+viewer.setShadows(shadowsCheck.checked);
+syncShadowToggleVisibility();
+
+lightSelect.onchange = () => {
+  viewer.setLighting(lightSelect.value);
+  syncShadowToggleVisibility();
+  try { localStorage.setItem('atr-viewer-light', lightSelect.value); } catch {}
+};
+
+shadowsCheck.onchange = () => {
+  viewer.setShadows(shadowsCheck.checked);
+  try { localStorage.setItem('atr-viewer-shadows', String(shadowsCheck.checked)); } catch {}
+};
 
 $('model-toggle').onchange = (event) => {
   state.reduce = event.target.checked;

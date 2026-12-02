@@ -74,6 +74,80 @@ export function meshesToGroup(meshes, materials, scale) {
   return group;
 }
 
+function cloneAsUnlit(mat) {
+  if (!mat) return mat;
+  if (mat.userData?._origMat) return mat;
+  const basic = new THREE.MeshBasicMaterial({
+    color: mat.color ? mat.color.clone() : new THREE.Color(0xffffff),
+    map: mat.map || null,
+    vertexColors: Boolean(mat.vertexColors),
+    transparent: Boolean(mat.transparent),
+    opacity: mat.opacity ?? 1,
+    alphaTest: mat.alphaTest ?? 0,
+    side: mat.side ?? THREE.FrontSide,
+  });
+  basic.userData._origMat = mat;
+  return basic;
+}
+
+const LIGHTING_PRESETS = {
+  studio: {
+    key: [0xffffff, 1.3],
+    fill: [0xdbe8ff, 0.5],
+    rim: [0xffffff, 0.4],
+    hemi: [0xffffff, 0x444455, 0.45],
+    ambient: 0,
+    env: true,
+    exposure: 1.05,
+    shadows: true,
+    unlit: false,
+  },
+  unlit: {
+    key: [0xffffff, 0],
+    fill: [0xffffff, 0],
+    rim: [0xffffff, 0],
+    hemi: [0xffffff, 0xffffff, 0],
+    ambient: 0,
+    env: false,
+    exposure: 1.0,
+    shadows: false,
+    unlit: true,
+  },
+  soft: {
+    key: [0xffffff, 0],
+    fill: [0xffffff, 0],
+    rim: [0xffffff, 0],
+    hemi: [0xffffff, 0xe8e8e8, 0.95],
+    ambient: 1.1,
+    env: true,
+    exposure: 1.0,
+    shadows: false,
+    unlit: false,
+  },
+  daylight: {
+    key: [0xfff4e0, 2.0],
+    fill: [0xd8ecff, 0.4],
+    rim: [0xffffff, 0.25],
+    hemi: [0x87ceeb, 0x554433, 0.85],
+    ambient: 0.15,
+    env: true,
+    exposure: 1.1,
+    shadows: true,
+    unlit: false,
+  },
+  dramatic: {
+    key: [0xffffff, 2.4],
+    fill: [0x8899bb, 0.1],
+    rim: [0xd8e8ff, 1.1],
+    hemi: [0xffffff, 0x222233, 0.15],
+    ambient: 0.05,
+    env: false,
+    exposure: 1.1,
+    shadows: true,
+    unlit: false,
+  },
+};
+
 export class Viewer {
   constructor(canvas) {
     this.canvas = canvas;
@@ -81,6 +155,10 @@ export class Viewer {
     this.preview = null;
     this.grid = null;
     this.wireframe = false;
+    this.lighting = 'studio';
+    this.shadows = true;
+    this._center = new THREE.Vector3();
+    this._size = 1;
     this.highlightedMeshId = null;
     this.highlightOverlays = [];
     this.raycaster = new THREE.Raycaster();
@@ -90,13 +168,49 @@ export class Viewer {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
-    this.scene.environment = new THREE.PMREMGenerator(this.renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+    this.envTexture = new THREE.PMREMGenerator(this.renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environment = this.envTexture;
 
-    this.light = new THREE.DirectionalLight(0xffffff, 1.2);
-    this.light.position.set(1, 2, 1.5);
-    this.scene.add(this.light, new THREE.HemisphereLight(0xffffff, 0x444455, 0.4));
+    this.keyLight = new THREE.DirectionalLight(0xffffff, 1.3);
+    this.keyLight.position.set(1, 2, 1.5);
+    this.keyLight.castShadow = true;
+    this.keyLight.shadow.mapSize.set(2048, 2048);
+    this.keyLight.shadow.bias = -0.0005;
+    this.keyLight.shadow.normalBias = 0.02;
+
+    this.fillLight = new THREE.DirectionalLight(0xdbe8ff, 0.5);
+    this.fillLight.position.set(-1.5, 0.8, 1);
+
+    this.rimLight = new THREE.DirectionalLight(0xffffff, 0.4);
+    this.rimLight.position.set(0, 1.2, -1.8);
+
+    this.hemiLight = new THREE.HemisphereLight(0xffffff, 0x444455, 0.45);
+    this.ambientLight = new THREE.AmbientLight(0xffffff, 0);
+
+    this.shadowPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.ShadowMaterial({ opacity: 0.35 }),
+    );
+    this.shadowPlane.rotation.x = -Math.PI / 2;
+    this.shadowPlane.receiveShadow = true;
+    this.shadowPlane.userData.helper = true;
+    this.shadowPlane.visible = false;
+
+    this.scene.add(
+      this.keyLight,
+      this.keyLight.target,
+      this.fillLight,
+      this.fillLight.target,
+      this.rimLight,
+      this.rimLight.target,
+      this.hemiLight,
+      this.ambientLight,
+      this.shadowPlane,
+    );
 
     this.camera = new THREE.PerspectiveCamera(40, 1, 0.01, 1000);
     this.controls = new OrbitControls(this.camera, canvas);
@@ -126,6 +240,7 @@ export class Viewer {
     this.model = model;
     this.scene.add(model);
     this.fit();
+    this.setLighting(this.lighting);
   }
 
   setPreview(group) {
@@ -137,6 +252,80 @@ export class Viewer {
     if (group) this.scene.add(group);
     if (this.model) this.model.visible = !group;
     this.setWireframe(this.wireframe);
+    this.setLighting(this.lighting);
+  }
+
+  _applyUnlitMaterials(useUnlit) {
+    for (const root of [this.model, this.preview]) {
+      if (!root) continue;
+      root.traverse((obj) => {
+        if (!obj.isMesh || obj.userData.wireOverlay || obj.userData.helper) return;
+        if (useUnlit) {
+          if (!obj.userData._origMat) obj.userData._origMat = obj.material;
+          const orig = obj.userData._origMat;
+          obj.material = Array.isArray(orig) ? orig.map(cloneAsUnlit) : cloneAsUnlit(orig);
+        } else if (obj.userData._origMat) {
+          if (Array.isArray(obj.material)) {
+            for (const m of obj.material) {
+              if (m?.userData?._origMat) m.dispose();
+            }
+          } else if (obj.material?.userData?._origMat) {
+            obj.material.dispose();
+          }
+          obj.material = obj.userData._origMat;
+          delete obj.userData._origMat;
+        }
+      });
+    }
+  }
+
+  syncUnlitMaterials() {
+    if (this.lighting !== 'unlit') return;
+    this._applyUnlitMaterials(false);
+    this._applyUnlitMaterials(true);
+  }
+
+  setLighting(preset) {
+    const cfg = LIGHTING_PRESETS[preset] || LIGHTING_PRESETS.studio;
+    this.lighting = LIGHTING_PRESETS[preset] ? preset : 'studio';
+
+    this.keyLight.color.setHex(cfg.key[0]);
+    this.keyLight.intensity = cfg.key[1];
+    this.fillLight.color.setHex(cfg.fill[0]);
+    this.fillLight.intensity = cfg.fill[1];
+    this.rimLight.color.setHex(cfg.rim[0]);
+    this.rimLight.intensity = cfg.rim[1];
+    this.hemiLight.color.setHex(cfg.hemi[0]);
+    this.hemiLight.groundColor.setHex(cfg.hemi[1]);
+    this.hemiLight.intensity = cfg.hemi[2];
+    this.ambientLight.intensity = cfg.ambient;
+
+    this.scene.environment = cfg.env ? this.envTexture : null;
+    this.renderer.toneMapping = cfg.unlit ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = cfg.exposure;
+
+    this._applyUnlitMaterials(cfg.unlit);
+    this._syncShadows();
+  }
+
+  setShadows(enabled) {
+    this.shadows = Boolean(enabled);
+    this._syncShadows();
+  }
+
+  _syncShadows() {
+    const cfg = LIGHTING_PRESETS[this.lighting] || LIGHTING_PRESETS.studio;
+    const active = this.shadows && cfg.shadows;
+    this.keyLight.castShadow = active;
+    this.shadowPlane.visible = active && Boolean(this.preview || this.model);
+    for (const root of [this.model, this.preview]) {
+      if (!root) continue;
+      root.traverse((obj) => {
+        if (!obj.isMesh || obj.userData.wireOverlay || obj.userData.helper) return;
+        obj.castShadow = active;
+        obj.receiveShadow = active;
+      });
+    }
   }
 
   fit() {
@@ -148,6 +337,8 @@ export class Viewer {
     const dimensions = box.getSize(new THREE.Vector3());
     const size = dimensions.length() || 1;
     const center = box.getCenter(new THREE.Vector3());
+    this._center.copy(center);
+    this._size = size;
     const distance = (size / 2 / Math.tan((this.camera.fov * Math.PI) / 360)) * 1.05;
 
     this.camera.near = size / 1000;
@@ -158,7 +349,25 @@ export class Viewer {
     this.controls.minDistance = size / 50;
     this.controls.maxDistance = size * 20;
     this.controls.update();
-    this.light.position.copy(center).add(new THREE.Vector3(1, 2, 1.5).multiplyScalar(size));
+
+    this.keyLight.position.copy(center).add(new THREE.Vector3(1, 2, 1.5).multiplyScalar(size));
+    this.keyLight.target.position.copy(center);
+    this.keyLight.target.updateMatrixWorld();
+    this.keyLight.shadow.camera.left = -size;
+    this.keyLight.shadow.camera.right = size;
+    this.keyLight.shadow.camera.top = size;
+    this.keyLight.shadow.camera.bottom = -size;
+    this.keyLight.shadow.camera.near = size * 0.1;
+    this.keyLight.shadow.camera.far = size * 6;
+    this.keyLight.shadow.camera.updateProjectionMatrix();
+
+    this.fillLight.position.copy(center).add(new THREE.Vector3(-1.5, 0.8, 1).multiplyScalar(size));
+    this.fillLight.target.position.copy(center);
+    this.fillLight.target.updateMatrixWorld();
+
+    this.rimLight.position.copy(center).add(new THREE.Vector3(0, 1.2, -1.8).multiplyScalar(size));
+    this.rimLight.target.position.copy(center);
+    this.rimLight.target.updateMatrixWorld();
 
     if (this.grid) {
       this.scene.remove(this.grid);
@@ -169,6 +378,9 @@ export class Viewer {
     this.grid = new THREE.GridHelper(span, 20, 0x2a2a2a, 0x161616);
     this.grid.position.set(center.x, box.min.y, center.z);
     this.scene.add(this.grid);
+
+    this.shadowPlane.scale.set(span * 2, span * 2, 1);
+    this.shadowPlane.position.set(center.x, box.min.y - size * 0.001, center.z);
   }
 
   setWireframe(enabled) {
@@ -283,6 +495,8 @@ export class Viewer {
   async exportGLB({ name, scale, animations, maxTextureSize }) {
     const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
     this.clearHighlight();
+    const wasUnlit = this.lighting === 'unlit';
+    if (wasUnlit) this._applyUnlitMaterials(false);
     const target = this.preview || this.model;
     const overlays = [];
     target.traverse((object) => {
@@ -307,6 +521,7 @@ export class Viewer {
     } finally {
       root.remove(target);
       this.scene.add(target);
+      if (wasUnlit) this._applyUnlitMaterials(true);
       this.setWireframe(this.wireframe);
     }
   }
