@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { ParticlePreview } from './particle-preview.js';
 
 const wireMaterial = new THREE.MeshBasicMaterial({
   color: 0x6a6a6a,
@@ -219,11 +220,19 @@ export class Viewer {
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
     this.mixer = null;
     this.clip = null;
+    this.frames = null;
+    this.particles = null;
     this.paused = false;
     const clock = new THREE.Clock();
     this.renderer.setAnimationLoop(() => {
       const delta = Math.min(0.1, clock.getDelta());
+      const before = this.mixer?.time ?? 0;
       if (this.mixer && !this.paused) this.mixer.update(delta);
+      if (this.frames && !this.paused) this._drawFrame(delta);
+      if (this.particles && !this.paused) {
+        const turns = (time) => Math.floor(time / (this.clip?.duration || 1));
+        this.particles.update(delta, this.clip, Boolean(this.mixer) && (before === 0 || turns(before) !== turns(this.mixer.time)));
+      }
       this.controls.update();
       this.renderer.render(this.scene, this.camera);
     });
@@ -261,8 +270,62 @@ export class Viewer {
     this.mixer.clipAction(clip).play();
   }
 
+  // Shows an animated texture over the model: { canvas: vertical strip, size, count, seconds }. Without frames, the original one returns
+  playTexture(frames) {
+    if (this.frames) {
+      for (const [material, map, emissiveMap] of this.frames.originals) Object.assign(material, { map, emissiveMap });
+      this.frames.texture.dispose();
+      this.frames = null;
+    }
+    if (frames && this.model) {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = frames.size;
+      const texture = new THREE.CanvasTexture(canvas);
+      Object.assign(texture, { colorSpace: THREE.SRGBColorSpace, flipY: false, magFilter: THREE.NearestFilter, minFilter: THREE.NearestFilter, generateMipmaps: false });
+      const originals = new Map();
+      this.model.traverse((object) => {
+        for (const material of [].concat(object.userData._origMat || object.material || [])) {
+          if (material.map && !originals.has(material)) originals.set(material, [material, material.map, material.emissiveMap]);
+        }
+      });
+      for (const [material, , emissiveMap] of originals.values()) {
+        material.map = texture;
+        if (emissiveMap) material.emissiveMap = texture;
+      }
+      this.frames = { ...frames, texture, context: canvas.getContext('2d'), originals: [...originals.values()], time: 0 };
+      this._drawFrame(0);
+    }
+    this.syncUnlitMaterials();
+  }
+
+  // emitters: the ones of buildMinecraft. Without them, the particles disappear
+  playParticles(emitters) {
+    this.particles?.dispose();
+    this.particles = null;
+    if (!emitters.length || !this.model) return;
+    this.particles = new ParticlePreview(this.model, emitters);
+    this.scene.add(this.particles.points);
+  }
+
+  _drawFrame(delta) {
+    const { canvas, size, count, seconds, sharp, context, texture } = this.frames;
+    this.frames.time = (this.frames.time + delta) % seconds;
+    const position = (this.frames.time / seconds) * count;
+    const draw = (frame) => context.drawImage(canvas, 0, (frame % count) * size, size, size, 0, 0, size, size);
+    // Mixes two frames, as the game does with "interpolate"
+    context.globalAlpha = 1;
+    context.clearRect(0, 0, size, size);
+    draw(Math.floor(position));
+    texture.needsUpdate = true;
+    if (sharp) return;
+    context.globalAlpha = position % 1;
+    draw(Math.floor(position) + 1);
+  }
+
   show(model) {
     this.play(null);
+    this.playTexture(null);
+    this.playParticles([]);
     if (this.model) {
       this.scene.remove(this.model);
       disposeObject(this.model);
@@ -530,6 +593,8 @@ export class Viewer {
     // The file must contain the rest pose, not the current moment
     const playing = this.clip;
     this.play(null);
+    const { frames } = this;
+    this.playTexture(null);
     const wasUnlit = this.lighting === 'unlit';
     if (wasUnlit) this._applyUnlitMaterials(false);
     const target = this.preview || this.model;
@@ -556,6 +621,7 @@ export class Viewer {
     } finally {
       root.remove(target);
       this.play(playing);
+      this.playTexture(frames);
       this.scene.add(target);
       if (wasUnlit) this._applyUnlitMaterials(true);
       this.setWireframe(this.wireframe);

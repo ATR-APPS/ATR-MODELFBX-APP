@@ -6,7 +6,7 @@ const IGNORED = /(^|\/)(__MACOSX|\.)/;
 export function containsModel(files) {
   return [...files].some((file) => {
     const ext = extOf(file.name);
-    return ext === 'zip' || MODEL_EXTS.includes(ext);
+    return ['zip', 'bbmodel'].includes(ext) || MODEL_EXTS.includes(ext);
   });
 }
 
@@ -31,4 +31,11 @@ export async function buildZip(entries, folder) {
   const root = folder ? zip.folder(folder) : zip;
   for (const [path, data] of entries) root.file(path, data);
   return zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } });
+}
+
+// The Blockbench model to open, if there is not another 3D model. A pack can have several copies: the first folder wins
+export function findBlockbench(files) {
+  if (files.some((file) => MODEL_EXTS.includes(extOf(file.name)))) return null;
+  const depth = (file) => file.name.split('/').length;
+  return files.filter((file) => extOf(file.name) === 'bbmodel').sort((a, b) => depth(a) - depth(b))[0] || null;
 }

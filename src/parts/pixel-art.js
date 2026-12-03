@@ -1,5 +1,7 @@
 // Paints every cube face pixel by pixel with a short color ramp, the way Minecraft textures are drawn.
 
+import { motionTone } from './texture-motion.js';
+
 const clamp = (x, min, max) => Math.min(max, Math.max(min, x));
 
 function hash(x, y, seed) {
@@ -104,8 +106,8 @@ export function readArt(value, spec) {
   return { rows, colors };
 }
 
-// side: "front", "back", "left", "right", "top" or "bottom"
-export function paintFace(data, stride, rect, material, { side, density, seed, art }) {
+// side: "front", "back", "left", "right", "top" or "bottom". motion: { material, palette, progress, sweep } in animated textures
+export function paintFace(data, stride, rect, material, { side, density, seed, art, pointAt, motion }) {
   const { x: left, y: top, w, h } = rect;
   const { ramp, contrast } = material;
   const pattern = PATTERNS[material.pattern];
@@ -125,6 +127,12 @@ export function paintFace(data, stride, rect, material, { side, density, seed, a
         if (x < p) tone += 0.06;
         else if (x >= w - p) tone -= 0.08;
       }
+      const place = motion && {
+        point: pointAt((x + 0.5) / w, (y + 0.5) / h),
+        random: [hash(x, y, seed + 51), hash(x, y, seed + 52)],
+        sweep: motion.sweep,
+      };
+      if (motion?.material) tone += motionTone(motion.material, motion.progress, place);
       let color = ramp[clamp(Math.floor(tone * ramp.length), 0, ramp.length - 1)];
       let alpha = material.holes && hash(x, y, seed + 31) < material.holes ? 0 : material.alpha;
       if (art) {
@@ -133,6 +141,12 @@ export function paintFace(data, stride, rect, material, { side, density, seed, a
         if (char === '_') alpha = 0;
         else if (art.colors.get(char)) {
           color = art.colors.get(char);
+          const effect = motion?.palette.get(char);
+          if (effect) {
+            // Steps, as if it had its own short ramp
+            const light = Math.round(motionTone(effect, motion.progress, place) * 10) / 10;
+            color = color.map((c) => Math.round(light > 0 ? c + (255 - c) * light : c * (1 + light * 1.4)));
+          }
           alpha = material.alpha;
         }
       }

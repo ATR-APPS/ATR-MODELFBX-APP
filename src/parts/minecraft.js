@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { buildClips, checkGround, readAnimations, writeAnimations } from './animation.js';
+import { PARTICLES_FIELD, readParticles } from './particles.js';
+import { readTextureMotion } from './texture-motion.js';
 import { paintFace, readArt, readPixelMaterial, textSeed } from './pixel-art.js';
 
 // Minecraft models: cubes in bones, measured in pixels (16 = one block), with one pixel-art texture.
@@ -15,7 +17,7 @@ const NUDGE = 0.02;
 const UV_INSET = 0.03;
 
 // corner: top-left of the face seen from outside; right and down: its axes
-const SIDES = {
+export const SIDES = {
   front: { axis: 2, sign: 1, right: [0, 1], down: [1, -1], java: 'north' },
   back: { axis: 2, sign: -1, right: [0, -1], down: [1, -1], java: 'south' },
   right: { axis: 0, sign: 1, right: [2, -1], down: [1, -1], java: 'west' },
@@ -236,7 +238,32 @@ function turnAround(pivot, rotation) {
     .multiply(new THREE.Matrix4().makeTranslation(...pivot.map((v) => -v)));
 }
 
-// options: { kind: 'auto' | 'item' | 'block' | 'entity', cubes: limit, pixels: 16 | 32 | 64 }
+// Place in the model of a point of a face, before any rotation
+export function placeOnFace(cube, side) {
+  const { axis, sign, right, down } = SIDES[side];
+  return (u, v) => {
+    const point = [0, 0, 0];
+    point[axis] = sign > 0 ? cube.to[axis] : cube.from[axis];
+    for (const [[k, direction], t] of [[right, u], [down, v]]) point[k] = cube.from[k] + (cube.to[k] - cube.from[k]) * (direction > 0 ? t : 1 - t);
+    return point;
+  };
+}
+
+const CORNERS = [[0, 0], [1, 0], [1, 1], [0, 1]];
+
+function drawnFace({ cube, side, rect, flipU, flipV }, size) {
+  // Slightly inside its rectangle, so the borders never show the neighbor
+  const inside = (t, length) => Math.min(length - UV_INSET, Math.max(UV_INSET, t * length));
+  const place = placeOnFace(cube, side);
+  return {
+    cube,
+    finish: rect.material.finish,
+    points: CORNERS.map(([u, v]) => place(u, v)),
+    uvs: CORNERS.map(([u, v]) => [(rect.x + inside(flipU ? 1 - u : u, rect.w)) / size, (rect.y + inside(flipV ? 1 - v : v, rect.h)) / size]),
+  };
+}
+
+// options: { kind: 'auto' | 'item' | 'block' | 'entity', cubes: limit, pixels: 16 | 32 | 64, still: without animated texture, particles: false to leave them out }
 export function buildMinecraft(spec, options) {
   const problems = [];
   const kind = KINDS.includes(options.kind) ? options.kind : KINDS.includes(spec.kind) ? spec.kind : 'item';
@@ -282,7 +309,7 @@ export function buildMinecraft(spec, options) {
       const pixels = [w, h].map((v) => Math.max(1, Math.round((v / scale) * density - 0.1)));
       const key = `${spec.cubes.indexOf(cube.raw)}|${drawn}`;
       if (!rects.has(key)) {
-        rects.set(key, { w: pixels[0], h: pixels[1], side: drawn, material: materialOf(cube, drawn), seed: cube.seed + SIDE_NAMES.indexOf(drawn) * 7, art: readArt(cube.raw.art?.[drawn], spec) });
+        rects.set(key, { w: pixels[0], h: pixels[1], side: drawn, name: cube.raw.faces?.[drawn] ?? cube.raw.material, pointAt: placeOnFace(cube, drawn), material: materialOf(cube, drawn), seed: cube.seed + SIDE_NAMES.indexOf(drawn) * 7, art: readArt(cube.raw.art?.[drawn], spec) });
       }
       faces.push({ cube, side, rect: rects.get(key), flipU: cube.mirrored !== Boolean(behind && axis !== 1), flipV: Boolean(behind && axis === 1) });
     }
@@ -290,28 +317,74 @@ export function buildMinecraft(spec, options) {
   if (!faces.length) throw new Error('Empty model');
 
   const size = packRects(rects.values());
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  const context = canvas.getContext('2d');
-  const image = context.createImageData(size, size);
-  for (const rect of rects.values()) paintFace(image.data, size, rect, rect.material, { ...rect, density });
-  context.putImageData(image, 0, 0);
+  const paintAll = (count, motionAt) => {
+    const result = document.createElement('canvas');
+    result.width = size;
+    result.height = size * count;
+    const context = result.getContext('2d');
+    for (let i = 0; i < count; i++) {
+      const image = context.createImageData(size, size);
+      for (const rect of rects.values()) paintFace(image.data, size, rect, rect.material, { ...rect, density, motion: motionAt?.(i / count, rect) });
+      context.putImageData(image, 0, i * size);
+    }
+    return result;
+  };
+  const canvas = paintAll(1);
+  const motion = options.still ? null : readTextureMotion(spec, size, problems);
+  let frames = null;
+  if (motion) {
+    const moves = ({ name }) => motion.materials.get(name)?.run;
+    const reach = [...rects.values()].filter((rect) => moves(rect) || rect.art).flatMap((rect) => [[0, 0], [1, 0], [0, 1], [1, 1]].map(([u, v]) => {
+      const [x, y, z] = rect.pointAt(u, v);
+      return x + y + z * 0.5;
+    }));
+    const sweep = [Math.min(...reach), Math.max(...reach)];
+    const strip = paintAll(motion.count, (progress, rect) => ({ material: motion.materials.get(rect.name), palette: motion.palette, progress, sweep }));
+    frames = { canvas: strip, size, count: motion.count, frameTime: motion.frameTime, seconds: motion.seconds };
+  }
 
   const animations = java ? [] : readAnimations(spec, bones, problems);
-  const { group, nodes } = buildGroup(String(spec.name || '').replace(/[^\w-]+/g, '_').slice(0, 60) || 'minecraft_model', faces, bones, canvas, animations.length > 0);
+  const { group, nodes } = buildGroup(String(spec.name || '').replace(/[^\w-]+/g, '_').slice(0, 60) || 'minecraft_model', faces.map((face) => drawnFace(face, size)), bones, canvas, animations.length > 0);
   const clips = buildClips(animations, bones, nodes);
   checkGround(group, clips, problems);
-  const triangles = faces.length * 2;
-  return { group, clips, kind, triangles, cubes: cubes.length, problems: [...new Set(problems)], bbmodel: writeModel({ name: group.name, kind, java, bones, cubes, faces, canvas, animations }) };
+  const matrixOf = boneMatrices(bones);
+  const box = new THREE.Box3();
+  for (const cube of cubes) {
+    const matrix = matrixOf(cube.bone).clone().multiply(turnAround(cube.origin, cube.rotation));
+    box.union(new THREE.Box3(new THREE.Vector3(...cube.from), new THREE.Vector3(...cube.to)).applyMatrix4(matrix));
+  }
+  const emitters = options.particles === false ? [] : readParticles(spec, { bones, cubes, box, scale, java, matrixOf, matrixOfCube: (cube) => turnAround(cube.origin, cube.rotation) }, problems);
+  const data = { name: group.name, kind, java, bones, cubes, faces, canvas, frames, animations, emitters };
+  return {
+    group,
+    clips,
+    frames,
+    triangles: faces.length * 2,
+    cubes: cubes.length,
+    problems: [...new Set(problems)],
+    kind,
+    emitters,
+    box: { min: box.min.toArray(), max: box.max.toArray() },
+    animations: animations.map(({ name }) => name),
+    bbmodel: writeModel(data),
+  };
 }
 
-// Animated models are skinned: every cube follows exactly one bone
-function buildGroup(name, faces, bones, canvas, animated) {
-  const map = new THREE.CanvasTexture(canvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.flipY = false;
-  map.magFilter = map.minFilter = THREE.NearestFilter;
-  map.generateMipmaps = false;
+// Animated models are skinned: every cube follows exactly one bone.
+// Each face has "points" (clockwise seen from outside), "uvs" from 0 to 1, "finish" and, if it is not the common one, its "canvas"
+export function buildGroup(name, faces, bones, canvas, animated) {
+  const maps = new Map();
+  const mapOf = (image) => {
+    if (!maps.has(image)) {
+      const map = new THREE.CanvasTexture(image);
+      map.colorSpace = THREE.SRGBColorSpace;
+      map.flipY = false;
+      map.magFilter = map.minFilter = THREE.NearestFilter;
+      map.generateMipmaps = false;
+      maps.set(image, { map, index: maps.size });
+    }
+    return maps.get(image);
+  };
 
   const group = new THREE.Group();
   group.name = name;
@@ -322,34 +395,33 @@ function buildGroup(name, faces, bones, canvas, animated) {
 
   const matrixOf = boneMatrices(bones);
   const buffers = new Map();
-  for (const { cube, side, rect, flipU, flipV } of faces) {
-    const { finish } = rect.material;
-    if (!buffers.has(finish)) buffers.set(finish, { position: [], normal: [], uv: [], index: [], bone: [] });
-    const out = buffers.get(finish);
+  for (const { cube, points, uvs, finish, canvas: image = canvas, double = false } of faces) {
+    const { map, index } = mapOf(image);
+    const label = [index || '', finish, double ? 'mesh' : ''].filter(Boolean).join('_');
+    if (!buffers.has(label)) buffers.set(label, { map, finish, double, position: [], normal: [], uv: [], index: [], bone: [] });
+    const out = buffers.get(label);
     const matrix = matrixOf(cube.bone).clone().multiply(turnAround(cube.origin, cube.rotation));
-    const { axis, sign, right, down } = SIDES[side];
-    const normal = new THREE.Vector3().setComponent(axis, sign).transformDirection(matrix);
+    const placed = points.map((p) => new THREE.Vector3(...p).applyMatrix4(matrix).divideScalar(16));
+    const normal = new THREE.Vector3().crossVectors(placed[2].clone().sub(placed[0]), placed[1].clone().sub(placed[0])).normalize();
     const base = out.position.length / 3;
-    for (const [u, v] of [[0, 0], [1, 0], [1, 1], [0, 1]]) {
-      const p = new THREE.Vector3().setComponent(axis, sign > 0 ? cube.to[axis] : cube.from[axis]);
-      for (const [[k, direction], t] of [[right, u], [down, v]]) p.setComponent(k, (direction > 0 ? t : 1 - t) ? cube.to[k] : cube.from[k]);
-      out.position.push(...p.applyMatrix4(matrix).multiplyScalar(1 / 16).toArray());
+    placed.forEach((p, i) => {
+      out.position.push(...p.toArray());
       out.normal.push(...normal.toArray());
       out.bone.push(order.get(cube.bone), 0, 0, 0);
-      // Slightly inside its rectangle, so the borders never show the neighbor
-      const inside = (t, length) => Math.min(length - UV_INSET, Math.max(UV_INSET, t * length));
-      out.uv.push((rect.x + inside(flipU ? 1 - u : u, rect.w)) / canvas.width, (rect.y + inside(flipV ? 1 - v : v, rect.h)) / canvas.width);
-    }
-    out.index.push(base, base + 2, base + 1, base, base + 3, base + 2);
+      out.uv.push(...uvs[i]);
+    });
+    for (let i = 2; i < placed.length; i++) out.index.push(base, base + i, base + i - 1);
   }
 
-  for (const [finish, data] of buffers) {
+  for (const [label, data] of buffers) {
+    const { map, finish } = data;
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(data.position, 3));
     geometry.setAttribute('normal', new THREE.Float32BufferAttribute(data.normal, 3));
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(data.uv, 2));
     geometry.setIndex(data.index);
-    const material = new THREE.MeshStandardMaterial({ map, roughness: 1, metalness: 0, name: `${name}_${finish}` });
+    const material = new THREE.MeshStandardMaterial({ map, roughness: 1, metalness: 0, name: `${name}_${label}` });
+    if (data.double) material.side = THREE.DoubleSide;
     if (finish === 'clear') material.transparent = true;
     else material.alphaTest = 0.5;
     if (finish === 'glow') {
@@ -420,7 +492,7 @@ function displaySettings(cubes, kind) {
 
 const listGroups = (items) => items.flatMap((item) => (item.children ? [[item.uuid, item.name], ...listGroups(item.children)] : []));
 
-function writeModel({ name, kind, java, bones, cubes, faces, canvas, animations }) {
+function writeModel({ name, kind, java, bones, cubes, faces, canvas, frames, animations, emitters }) {
   const shift = java ? 8 : 0;
   const point = ([x, y, z]) => [round(shift - x), round(y), round(shift - z)];
   const turn = ([x, y, z]) => [round(-x), round(y), round(-z)];
@@ -487,7 +559,8 @@ function writeModel({ name, kind, java, bones, cubes, faces, canvas, animations 
     variable_placeholders: '',
     variable_placeholder_buttons: [],
     timeline_setups: [],
-    unhandled_root_fields: {},
+    // Blockbench keeps the fields it does not know, so the particles survive its edits
+    unhandled_root_fields: emitters.length ? { [PARTICLES_FIELD]: emitters } : {},
     resolution: { width: size, height: size },
     elements: [...elements.values()],
     outliner,
@@ -498,22 +571,22 @@ function writeModel({ name, kind, java, bones, cubes, faces, canvas, animations 
       namespace: '',
       id: '0',
       width: size,
-      height: size,
+      height: size * (frames?.count || 1),
       uv_width: size,
       uv_height: size,
       particle: java,
       layers_enabled: false,
       render_mode: 'default',
       render_sides: 'auto',
-      frame_time: 1,
+      frame_time: frames?.frameTime || 1,
       frame_order_type: 'loop',
       frame_order: '',
-      frame_interpolate: false,
+      frame_interpolate: Boolean(frames),
       visible: true,
       internal: true,
       saved: false,
       uuid: crypto.randomUUID(),
-      source: canvas.toDataURL('image/png'),
+      source: (frames?.canvas || canvas).toDataURL('image/png'),
     }],
     ...(java ? { display: displaySettings(cubes, kind) } : {}),
     ...(animations.length ? { animations: writeAnimations(animations, boneIds) } : {}),

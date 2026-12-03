@@ -42,7 +42,7 @@
 
   <main>
     <section id="drop" class="dropbar">
-      <input id="file" type="file" multiple accept=".glb,.gltf,.bin,.fbx,.obj,.mtl,.dae,.stl,.ply,.zip,.png,.jpg,.jpeg,.webp,.tga,.bmp,.tif,.tiff,.dds" hidden>
+      <input id="file" type="file" multiple accept=".bbmodel,.glb,.gltf,.bin,.fbx,.obj,.mtl,.dae,.stl,.ply,.zip,.png,.jpg,.jpeg,.webp,.tga,.bmp,.tif,.tiff,.dds" hidden>
       <svg class="drop-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0-4 4m4-4 4 4M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span id="drop-title" class="drop-title" data-i18n="drop.title"></span>
       <span id="file-chip" class="file-chip" hidden>
@@ -311,6 +311,10 @@
               <span data-i18n="parts.animations"></span>
               <div class="seg three p3d-seg" role="radiogroup" data-i18n-label="parts.animations" data-option="animations"></div>
             </div>
+            <div class="row" data-for="minecraft">
+              <span data-i18n="parts.motion"></span>
+              <div class="seg two p3d-seg" role="radiogroup" data-i18n-label="parts.motion" data-option="motion"></div>
+            </div>
             <div class="row" data-for="mesh">
               <label for="pb-triangles" data-i18n="parts.triangles"></label>
               <input id="pb-triangles" class="num pb-num" type="number" step="100">
@@ -319,6 +323,10 @@
             <div class="row" data-for="mesh">
               <span data-i18n="parts.textureSize"></span>
               <div class="seg four p3d-seg" role="radiogroup" data-i18n-label="parts.textureSize" data-option="textureSize"></div>
+            </div>
+            <div class="row" data-for="minecraft">
+              <span data-i18n="parts.particles"></span>
+              <div class="seg two p3d-seg" role="radiogroup" data-i18n-label="parts.particles" data-option="particles"></div>
             </div>
             <div class="row" data-for="mesh">
               <span data-i18n="parts.texture"></span>

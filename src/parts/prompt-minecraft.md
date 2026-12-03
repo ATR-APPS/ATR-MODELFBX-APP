@@ -51,6 +51,14 @@ Use art for faces, eyes, emblems, buttons, buckles, stitches, screens, belly pat
 - "mirror":true adds a copy on the other side of x = 0 in the same bone (horns, ears that do not move, buttons).
 - A cube with no thickness in one axis is a flat plane drawn on both sides: use it with art or holes for leaves, flowers, feathers, whiskers, fins, chains.
 
+## textureAnimation (only when the request asks for an animated texture)
+{"seconds":2,"materials":{"lava":{"effect":"flow"}},"palette":{"r":{"effect":"pulse","cycles":1,"strength":0.8}}}
+Materials and drawn colors that get lighter and darker over time. "pulse": all together (runes, gems, eyes). "flow": bands that climb through the model (lava, energy, water). "flicker": each pixel on its own (fire, embers, sparks). "shine": a diagonal light that crosses the model (polished metal, crystal). "seconds" is the loop (0.8 to 8), "cycles" the repetitions in it (1 to 4), "strength" 0.1 to 2.
+Give their own material or palette character to the parts that must move, with a ramp of clearly different steps, and leave the rest still. Usually 1 to 4 entries. If nothing is magic, hot, liquid, electric or precious, leave the field out.
+
+## particles (only when the request allows them)
+The request explains this field. If the current model has "particles", leave the field out of your answer to keep them, unless the change affects them.
+
 ## animations
 Another specialist writes them later, so do not create any. If the current model has "animations", leave that field out of your answer and the program keeps them; keep also the names and pivots of its bones.
 

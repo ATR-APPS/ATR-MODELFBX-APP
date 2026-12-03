@@ -1,8 +1,8 @@
 import { t } from '../i18n.js';
 import { $, formatInt } from '../utils.js';
-import { parseAnimations } from '../parts/animation.js';
 import { buildModel, disposeModel, exportModel, parseSpec } from '../parts/build.js';
 import { buildMinecraft, isMinecraft } from '../parts/minecraft.js';
+import { parseExtras } from '../parts/particles.js';
 import { renderPoses, renderSheet } from '../parts/render.js';
 
 const SPEC_KEY = 'atr-parts-spec';
@@ -24,6 +24,8 @@ const CHOICES = {
   cubes: ['30', '60', '120', '250'],
   pixels: ['16', '32', '64'],
   animations: ['none', 'basic', 'full'],
+  motion: ['off', 'on'],
+  particles: ['off', 'on'],
   texture: ['flat', 'detailed'],
   shading: ['auto', 'flat', 'smooth'],
   model: ['sonnet', 'opus'],
@@ -38,7 +40,7 @@ const STYLE_OPTIONS = {
   gta: { triangles: '8000', textureSize: '2048', texture: 'detailed', shading: 'auto' },
   minecraft: {},
 };
-const DEFAULTS = { triangles: '5000', textureSize: '1024', style: 'image', texture: 'flat', shading: 'auto', kind: 'auto', cubes: '60', pixels: '16', animations: 'basic', model: 'opus', reviews: '1' };
+const DEFAULTS = { triangles: '5000', textureSize: '1024', style: 'image', texture: 'flat', shading: 'auto', kind: 'auto', cubes: '60', pixels: '16', animations: 'basic', motion: 'on', particles: 'on', model: 'opus', reviews: '1' };
 
 function read(key) {
   try {
@@ -82,6 +84,8 @@ async function toPixels(dataUrl) {
   bitmap.close();
   return context.getImageData(0, 0, canvas.width, canvas.height);
 }
+
+const nativeOf = ({ bbmodel, kind, cubes, frames, emitters, animations, box }) => ({ json: bbmodel, pack: true, kind, cubes, frames, emitters, animations, box });
 
 class PartsError extends Error {
   constructor(code, message = '') {
@@ -151,7 +155,7 @@ export function createPartsBuilder({ onModelGenerated }) {
 
     applyBtn.hidden = modifyBtn.hidden = !spec;
     applyBtn.disabled = busy;
-    animateBtn.hidden = !isMob();
+    animateBtn.hidden = !isMinecraft(spec);
     animateBtn.disabled = busy || !available;
     modifyBtn.disabled = busy || !available || !notes.value.trim();
     generateBtn.disabled = busy || !available || (!images.length && !notes.value.trim());
@@ -259,7 +263,7 @@ export function createPartsBuilder({ onModelGenerated }) {
 
   function checkedBuild(candidate, pixels) {
     const result = isMinecraft(candidate)
-      ? buildMinecraft(candidate, { kind: options.kind, cubes: Number(options.cubes), pixels: Number(options.pixels) })
+      ? buildMinecraft(candidate, { kind: options.kind, cubes: Number(options.cubes), pixels: Number(options.pixels), still: options.motion === 'off', particles: options.particles === 'on' })
       : buildModel(candidate, { ...buildOptions(), photos: pixels });
     if (!result.triangles) throw new PartsError('answer');
     return result;
@@ -304,6 +308,8 @@ export function createPartsBuilder({ onModelGenerated }) {
           kind: options.kind,
           cubes: options.cubes,
           pixels: options.pixels,
+          motion: options.motion === 'on',
+          particles: options.particles === 'on',
           triangles: options.triangles,
           detailed: options.texture === 'detailed',
           style: options.style,
@@ -313,7 +319,9 @@ export function createPartsBuilder({ onModelGenerated }) {
           setStage(thinking, params);
           let answer = await askClaude({ ...request, ...extra }, controller.signal, (parts) => setStage(writing, { ...params, parts }));
           // A change of the cubes keeps the movements, unless it is another model
-          if (extra.spec?.animations && !answer.animations) answer = { ...answer, animations: extra.spec.animations };
+          for (const field of ['animations', 'textureAnimation', 'particles']) {
+            if (extra.spec?.[field] && !answer[field]) answer = { ...answer, [field]: extra.spec[field] };
+          }
           setStage('parts.stage.building');
           await paint();
           // The previous version is only replaced by one that can be built
@@ -326,27 +334,28 @@ export function createPartsBuilder({ onModelGenerated }) {
         // Movements are written apart, over the finished model, so they never change its cubes
         const animate = async () => {
           const changing = mode === 'animate' && request.notes && candidate.animations;
-          const base = { task: 'animate', model: options.model, animations: options.animations, notes: request.notes };
+          const base = { task: 'animate', model: options.model, animations: options.animations, particles: request.particles, notes: request.notes };
           const still = checkedBuild({ ...candidate, animations: undefined }, pixels);
           const sheet = renderSheet(still.group);
           disposeModel(still.group);
           const write = async (extra, stage) => {
             setStage(stage, { parts: 0 });
-            const animations = await askClaude({ ...base, render: sheet, ...extra }, controller.signal, (parts) => setStage(stage, { parts }), parseAnimations);
+            const extras = await askClaude({ ...base, render: sheet, ...extra }, controller.signal, (parts) => setStage(stage, { parts }), (text) => parseExtras(text, 'animations'));
             setStage('parts.stage.building');
             await paint();
-            const answer = { ...candidate, animations };
+            const answer = { ...candidate, ...extras };
             const next = checkedBuild(answer, pixels);
-            if (!next.clips.length) {
+            if (!next.clips.length && !(extras.particles && !extras.animations)) {
               disposeModel(next.group);
               throw new PartsError('answer');
             }
             if (result) disposeModel(result.group);
             result = next;
             candidate = answer;
+            return extras;
           };
-          await write({ spec: { ...candidate, animations: changing ? candidate.animations : undefined } }, 'parts.stage.animating');
-          if (options.reviews === '0') return;
+          const first = await write({ spec: { ...candidate, animations: changing ? candidate.animations : undefined } }, 'parts.stage.animating');
+          if (options.reviews === '0' || !first.animations) return;
           try {
             await write({ review: true, spec: candidate, poses: renderPoses(result.group, result.clips), problems: result.problems }, 'parts.stage.animationReview');
           } catch (error) {
@@ -355,7 +364,26 @@ export function createPartsBuilder({ onModelGenerated }) {
           }
         };
 
-        if (mode === 'animate') await animate();
+        const animateTexture = async () => {
+          const before = checkedBuild(candidate, pixels);
+          const sheet = renderSheet(before.group);
+          disposeModel(before.group);
+          setStage('parts.stage.textureMotion');
+          const body = { task: 'texture', model: options.model, particles: request.particles, notes: request.notes, spec: candidate, render: sheet };
+          const extras = await askClaude(body, controller.signal, () => {}, (text) => parseExtras(text, 'textureAnimation'));
+          setStage('parts.stage.building');
+          await paint();
+          candidate = { ...candidate, ...extras };
+          result = checkedBuild(candidate, pixels);
+          if (!result.frames && !result.emitters.length) throw new PartsError('answer');
+        };
+
+        if (mode === 'animate' && isMob()) await animate();
+        else if (mode === 'animate') {
+          options.motion = 'on';
+          save(OPTIONS_KEY, options);
+          await animateTexture();
+        }
         else if (mode === 'modify') {
           const before = checkedBuild(spec, pixels);
           const sheet = renderSheet(before.group);
@@ -404,7 +432,7 @@ export function createPartsBuilder({ onModelGenerated }) {
       if (mode === 'modify' || mode === 'animate') notes.value = '';
       progress.textContent = warning;
       if (!warning) modal.hidden = true;
-      await onModelGenerated(file, result.bbmodel ? { json: result.bbmodel, cubes: result.cubes } : null);
+      await onModelGenerated(file, result.bbmodel ? nativeOf(result) : null);
     } catch (error) {
       if (controller.signal.aborted) progress.textContent = t('parts.cancelled');
       else {

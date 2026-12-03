@@ -15,8 +15,12 @@ import { createDropdown } from './ui/dropdown.js';
 import { createColorPicker } from './ui/color-picker.js';
 import { createPhotoTo3D } from './ui/photo-to-3d.js';
 import { createPartsBuilder } from './ui/parts-builder.js';
+import { openBlockbench } from './parts/bbmodel.js';
+import { disposeModel, exportModel } from './parts/build.js';
+import { buildServerPack } from './parts/minecraft-pack.js';
+import { writeMcmeta } from './parts/texture-motion.js';
 import { showGithubStars } from './ui/github-stars.js';
-import { containsModel, readFiles, buildZip } from './files.js';
+import { containsModel, findBlockbench, readFiles, buildZip } from './files.js';
 import { t, getLanguage, setLanguage, onLanguageChange, applyTranslations, describeError } from './i18n.js';
 import { $, formatInt, formatBytes, download } from './utils.js';
 
@@ -86,7 +90,7 @@ const state = {
   voxelCleanup: true,
   voxelModel: null,
   voxelGroup: null,
-  // Model designed with cubes: { json, cubes }. Its .bbmodel is downloaded as is, without voxelizing
+  // Model designed with cubes: what buildMinecraft returns, see nativeOf. Its .bbmodel is downloaded as is, without voxelizing
   native: null,
   animation: -1,
   mode: 'orbit',
@@ -304,12 +308,17 @@ function restoreAllMeshes() {
 function renderAnimations() {
   const clips = state.result ? state.input.animations : [];
   // Other modes and previews work with the rest pose
-  const visible = clips.length > 0 && state.mode === 'orbit' && !viewer.preview;
+  const frames = (state.result && state.native?.frames) || null;
+  const emitters = (state.result && state.native?.emitters) || [];
+  const visible = Boolean(clips.length || frames || emitters.length) && state.mode === 'orbit' && !viewer.preview;
   $('viewer-anim').hidden = !visible;
   const clip = (visible && clips[state.animation]) || null;
   if (clip !== viewer.clip) viewer.play(clip);
+  if (Boolean(visible && frames) !== Boolean(viewer.frames)) viewer.playTexture(visible ? frames : null);
+  if (Boolean(visible && emitters.length) !== Boolean(viewer.particles)) viewer.playParticles(visible ? emitters : []);
+  $('anim-select').hidden = !clips.length;
   $('anim-select').replaceChildren(new Option(t('viewer.rest'), -1, false, state.animation < 0), ...clips.map((item, i) => new Option(item.name || String(i + 1), i, false, i === state.animation)));
-  $('anim-play').disabled = !clip;
+  $('anim-play').disabled = !clip && !frames && !emitters.length;
   $('anim-play').textContent = t(viewer.paused ? 'viewer.play' : 'viewer.pause');
 }
 
@@ -558,7 +567,19 @@ async function load(list, native = null) {
 
   try {
     setStatus('status.reading');
-    const files = await readFiles(list);
+    let files = await readFiles(list);
+    const blockbench = !native && findBlockbench(files);
+    const warnings = [];
+    if (blockbench) {
+      const opened = await openBlockbench(blockbench, files);
+      files = await readFiles([await exportModel(opened.group, opened.clips)]);
+      disposeModel(opened.group);
+      warnings.push(...opened.warnings);
+      native = opened.native;
+      state.native = native;
+      state.format = 'bbmodel';
+      renderFormat();
+    }
     state.input?.dispose?.();
     textureStore.reset();
     state.removedMeshes.clear();
@@ -570,7 +591,7 @@ async function load(list, native = null) {
     updatePaintHistoryButtons();
 
     state.input = await loadInput(files, { dracoPath: DRACO_PATH, onStatus: setStatus });
-    ui.fileName.textContent = state.input.mainName.split('/').pop();
+    ui.fileName.textContent = (blockbench?.name || state.input.mainName).split('/').pop();
 
     state.result = await buildExport(state.input, { imageTools, onStatus: setStatus });
     state.reduction = null;
@@ -581,13 +602,16 @@ async function load(list, native = null) {
 
     if (native) for (const warning of state.result.warnings) if (warning.key === 'warn.animations') warning.key = 'warn.nativeAnimations';
     if (native) state.result.warnings = state.result.warnings.filter((warning) => warning.key !== 'warn.skinned');
+    if (native?.frames) state.result.warnings.push({ key: 'warn.textureMotion', params: { count: native.frames.count } });
+    if (native?.emitters.length) state.result.warnings.push({ key: 'warn.particles', params: { count: native.emitters.length } });
+    state.result.warnings.push(...warnings);
     viewer.show(state.input.scene);
     renderStats(state.result);
     renderObjects();
     renderWarnings(state.result.warnings);
     renderTextures(state.result);
     await updateReduction();
-    state.animation = native ? 0 : -1;
+    state.animation = 0;
     viewer.paused = false;
     renderAnimations();
     setBusy(getActiveMeshes().length === 0);
@@ -686,6 +710,12 @@ async function downloadAll(result) {
 }
 
 async function downloadModel(result) {
+  if (state.format === 'bbmodel') {
+    setStatus('status.creatingZip');
+    const { id, entries } = await buildServerPack(state.native, result.baseName, getLanguage());
+    download(await buildZip(entries, id), `${id}_minecraft.zip`);
+    return;
+  }
   const textures = await processTextures(result);
   const files = modelFiles(result, textures);
   if (files.length === 1) {
@@ -699,11 +729,18 @@ async function downloadTextures(result) {
   const textures = await processTextures(result);
   setStatus('status.creatingZip');
   const entries = textures.map((texture) => [texture.file, texture.bytes]);
+  if (state.native?.frames) {
+    const { frames } = state.native;
+    const blob = await new Promise((resolve) => { frames.canvas.toBlob(resolve, 'image/png'); });
+    const name = `animated/${result.baseName.toLowerCase()}.png`;
+    entries.push([name, new Uint8Array(await blob.arrayBuffer())], [`${name}.mcmeta`, new TextEncoder().encode(writeMcmeta(frames))]);
+  }
   download(await buildZip(entries), `${result.baseName}_textures${fileSuffix()}.zip`);
 }
 
 function renderFormat() {
-  const { main, model } = FORMATS[state.format];
+  const { main } = FORMATS[state.format];
+  const model = state.format === 'bbmodel' && state.native?.pack ? 'download.serverPack' : FORMATS[state.format].model;
   for (const button of $('out-fmt').querySelectorAll('button')) {
     button.classList.toggle('on', button.dataset.f === state.format);
   }

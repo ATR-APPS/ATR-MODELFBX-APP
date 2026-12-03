@@ -12,12 +12,6 @@ const GROUND_SAMPLES = 8;
 
 const round = (x) => Math.round(x * 1000) / 1000 || 0;
 
-export function parseAnimations(text) {
-  const { animations } = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
-  if (!Array.isArray(animations) || !animations.length) throw new Error('Incomplete animations');
-  return animations;
-}
-
 // {"0":[x,y,z],"0.5":[x,y,z]} -> sorted keys that cover the whole animation
 function readKeys(raw, length, rest) {
   const keys = new Map();
