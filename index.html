@@ -154,6 +154,10 @@
           <button id="fit" class="tool" data-i18n="viewer.fit" data-i18n-title="viewer.fitTitle"></button>
         </div>
         <div id="viewer-info" class="viewer-info" hidden></div>
+        <div id="viewer-anim" class="viewer-anim" hidden>
+          <button id="anim-play" type="button" class="tool"></button>
+          <select id="anim-select" class="tool tool-select" data-i18n-label="viewer.animation"></select>
+        </div>
       </div>
 
       <aside class="panel">
@@ -303,6 +307,10 @@
               <span data-i18n="parts.pixels"></span>
               <div class="seg three p3d-seg" role="radiogroup" data-i18n-label="parts.pixels" data-option="pixels"></div>
             </div>
+            <div id="pb-animations" class="row">
+              <span data-i18n="parts.animations"></span>
+              <div class="seg three p3d-seg" role="radiogroup" data-i18n-label="parts.animations" data-option="animations"></div>
+            </div>
             <div class="row" data-for="mesh">
               <label for="pb-triangles" data-i18n="parts.triangles"></label>
               <input id="pb-triangles" class="num pb-num" type="number" step="100">
@@ -342,6 +350,7 @@
         <div class="modal-actions">
           <button id="pb-cancel" type="button" class="btn btn-sm" data-i18n="parts.cancel"></button>
           <button id="pb-apply" type="button" class="btn btn-sm" data-i18n="parts.apply" data-i18n-title="parts.applyTitle" hidden></button>
+          <button id="pb-animate" type="button" class="btn btn-sm" data-i18n="parts.animate" data-i18n-title="parts.animateTitle" hidden></button>
           <button id="pb-modify" type="button" class="btn btn-sm" data-i18n="parts.modify" data-i18n-title="parts.modifyTitle" hidden></button>
           <button id="pb-generate" type="button" class="btn btn-sm primary" data-i18n="parts.generate" disabled></button>
         </div>

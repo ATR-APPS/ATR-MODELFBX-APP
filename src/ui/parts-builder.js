@@ -1,8 +1,9 @@
 import { t } from '../i18n.js';
 import { $, formatInt } from '../utils.js';
+import { parseAnimations } from '../parts/animation.js';
 import { buildModel, disposeModel, exportModel, parseSpec } from '../parts/build.js';
 import { buildMinecraft, isMinecraft } from '../parts/minecraft.js';
-import { renderSheet } from '../parts/render.js';
+import { renderPoses, renderSheet } from '../parts/render.js';
 
 const SPEC_KEY = 'atr-parts-spec';
 const PHOTOS_KEY = 'atr-parts-photos';
@@ -22,6 +23,7 @@ const CHOICES = {
   kind: ['auto', 'item', 'block', 'entity'],
   cubes: ['30', '60', '120', '250'],
   pixels: ['16', '32', '64'],
+  animations: ['none', 'basic', 'full'],
   texture: ['flat', 'detailed'],
   shading: ['auto', 'flat', 'smooth'],
   model: ['sonnet', 'opus'],
@@ -36,7 +38,7 @@ const STYLE_OPTIONS = {
   gta: { triangles: '8000', textureSize: '2048', texture: 'detailed', shading: 'auto' },
   minecraft: {},
 };
-const DEFAULTS = { triangles: '5000', textureSize: '1024', style: 'image', texture: 'flat', shading: 'auto', kind: 'auto', cubes: '60', pixels: '16', model: 'opus', reviews: '1' };
+const DEFAULTS = { triangles: '5000', textureSize: '1024', style: 'image', texture: 'flat', shading: 'auto', kind: 'auto', cubes: '60', pixels: '16', animations: 'basic', model: 'opus', reviews: '1' };
 
 function read(key) {
   try {
@@ -102,6 +104,7 @@ export function createPartsBuilder({ onModelGenerated }) {
   const bar = $('pb-bar');
   const applyBtn = $('pb-apply');
   const modifyBtn = $('pb-modify');
+  const animateBtn = $('pb-animate');
   const generateBtn = $('pb-generate');
 
   const options = { ...DEFAULTS };
@@ -127,6 +130,8 @@ export function createPartsBuilder({ onModelGenerated }) {
     shading: options.shading,
   });
 
+  const isMob = () => isMinecraft(spec) && (['auto', 'entity'].includes(options.kind) && (options.kind === 'entity' || spec.kind === 'entity'));
+
   function render() {
     const busy = Boolean(job);
     for (const group of modal.querySelectorAll('[data-option]')) {
@@ -138,6 +143,7 @@ export function createPartsBuilder({ onModelGenerated }) {
       }
     }
     for (const row of modal.querySelectorAll('[data-for]')) row.hidden = (row.dataset.for === 'minecraft') !== (options.style === 'minecraft');
+    $('pb-animations').hidden = options.style !== 'minecraft' || ['item', 'block'].includes(options.kind);
     if (document.activeElement !== trianglesInput) trianglesInput.value = options.triangles;
     styleHint.textContent = t(`parts.styleHint.${options.style}`);
     trianglesInput.disabled = notes.disabled = busy;
@@ -145,6 +151,8 @@ export function createPartsBuilder({ onModelGenerated }) {
 
     applyBtn.hidden = modifyBtn.hidden = !spec;
     applyBtn.disabled = busy;
+    animateBtn.hidden = !isMob();
+    animateBtn.disabled = busy || !available;
     modifyBtn.disabled = busy || !available || !notes.value.trim();
     generateBtn.disabled = busy || !available || (!images.length && !notes.value.trim());
 
@@ -209,7 +217,7 @@ export function createPartsBuilder({ onModelGenerated }) {
     render();
   }
 
-  async function askClaude(body, signal, onParts) {
+  async function askClaude(body, signal, onParts, parse = parseSpec) {
     const response = await fetch('/__parts/generate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -231,7 +239,7 @@ export function createPartsBuilder({ onModelGenerated }) {
         else if (event.type === 'error') throw new PartsError(event.code, event.message);
         else if (event.type === 'result') {
           try {
-            return parseSpec(event.text);
+            return parse(event.text);
           } catch {
             throw new PartsError('answer');
           }
@@ -257,7 +265,8 @@ export function createPartsBuilder({ onModelGenerated }) {
     return result;
   }
 
-  // mode: "new" starts from the images, "modify" applies the notes to the current model, "apply" only rebuilds it
+  // mode: "animate" only writes the animations of the current mob,
+  // "new" starts from the images, "modify" applies the notes to the current model, "apply" only rebuilds it
   async function run(mode) {
     if (job) return;
     const controller = new AbortController();
@@ -302,7 +311,9 @@ export function createPartsBuilder({ onModelGenerated }) {
         };
         const ask = async (extra, thinking, writing, params) => {
           setStage(thinking, params);
-          const answer = await askClaude({ ...request, ...extra }, controller.signal, (parts) => setStage(writing, { ...params, parts }));
+          let answer = await askClaude({ ...request, ...extra }, controller.signal, (parts) => setStage(writing, { ...params, parts }));
+          // A change of the cubes keeps the movements, unless it is another model
+          if (extra.spec?.animations && !answer.animations) answer = { ...answer, animations: extra.spec.animations };
           setStage('parts.stage.building');
           await paint();
           // The previous version is only replaced by one that can be built
@@ -312,7 +323,40 @@ export function createPartsBuilder({ onModelGenerated }) {
           candidate = answer;
         };
 
-        if (mode === 'modify') {
+        // Movements are written apart, over the finished model, so they never change its cubes
+        const animate = async () => {
+          const changing = mode === 'animate' && request.notes && candidate.animations;
+          const base = { task: 'animate', model: options.model, animations: options.animations, notes: request.notes };
+          const still = checkedBuild({ ...candidate, animations: undefined }, pixels);
+          const sheet = renderSheet(still.group);
+          disposeModel(still.group);
+          const write = async (extra, stage) => {
+            setStage(stage, { parts: 0 });
+            const animations = await askClaude({ ...base, render: sheet, ...extra }, controller.signal, (parts) => setStage(stage, { parts }), parseAnimations);
+            setStage('parts.stage.building');
+            await paint();
+            const answer = { ...candidate, animations };
+            const next = checkedBuild(answer, pixels);
+            if (!next.clips.length) {
+              disposeModel(next.group);
+              throw new PartsError('answer');
+            }
+            if (result) disposeModel(result.group);
+            result = next;
+            candidate = answer;
+          };
+          await write({ spec: { ...candidate, animations: changing ? candidate.animations : undefined } }, 'parts.stage.animating');
+          if (options.reviews === '0') return;
+          try {
+            await write({ review: true, spec: candidate, poses: renderPoses(result.group, result.clips), problems: result.problems }, 'parts.stage.animationReview');
+          } catch (error) {
+            if (controller.signal.aborted) throw error;
+            warning = t('parts.reviewFailed', { message: describe(error) });
+          }
+        };
+
+        if (mode === 'animate') await animate();
+        else if (mode === 'modify') {
           const before = checkedBuild(spec, pixels);
           const sheet = renderSheet(before.group);
           disposeModel(before.group);
@@ -337,19 +381,27 @@ export function createPartsBuilder({ onModelGenerated }) {
               break;
             }
           }
+          if (result.kind === 'entity' && options.animations !== 'none') {
+            try {
+              await animate();
+            } catch (error) {
+              if (controller.signal.aborted) throw error;
+              warning = t('parts.animationFailed', { message: describe(error) });
+            }
+          }
         }
       } else {
         await paint();
         result = checkedBuild(candidate, pixels);
       }
 
-      const file = await exportModel(result.group);
+      const file = await exportModel(result.group, result.clips);
       spec = candidate;
       built = result.cubes || result.triangles;
       photos = references;
       save(SPEC_KEY, spec);
       save(PHOTOS_KEY, photos);
-      if (mode === 'modify') notes.value = '';
+      if (mode === 'modify' || mode === 'animate') notes.value = '';
       progress.textContent = warning;
       if (!warning) modal.hidden = true;
       await onModelGenerated(file, result.bbmodel ? { json: result.bbmodel, cubes: result.cubes } : null);
@@ -448,6 +500,7 @@ export function createPartsBuilder({ onModelGenerated }) {
   modal.addEventListener('click', (event) => { if (event.target === modal && !job) close(); });
   window.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !modal.hidden && !job) close(); });
   applyBtn.addEventListener('click', () => run('apply'));
+  animateBtn.addEventListener('click', () => run('animate'));
   modifyBtn.addEventListener('click', () => run('modify'));
   generateBtn.addEventListener('click', () => run('new'));
 

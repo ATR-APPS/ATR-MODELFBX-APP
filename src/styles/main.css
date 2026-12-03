@@ -590,6 +590,12 @@ label.row { cursor: pointer; }
 .pb-current { color: var(--text); overflow-wrap: anywhere; }
 .pb-style-title { font-size: 14px; font-weight: 500; }
 .pb-styles { display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 8px; }
+.viewer-anim { position: absolute; right: 12px; bottom: 12px; z-index: 1; display: flex; gap: 8px; }
+.viewer-anim .tool-select { flex: none; max-width: 180px; }
+@media (max-width: 560px) {
+  #pb-modal .modal-actions { display: flex; flex-wrap: wrap; }
+  #pb-modal .modal-actions .btn { flex: 1 1 28%; white-space: nowrap; }
+}
 #native-info { margin-bottom: 14px; }
 .pb-styles button {
   display: flex; flex-direction: column; padding: 0; overflow: hidden; cursor: pointer;
@@ -745,7 +751,7 @@ body:has(.modal-backdrop:not([hidden])) { overflow: hidden; }
 /* 4K and larger at 100% scaling: enlarge the interface, never the canvas */
 @media (min-width: 2560px) and (min-height: 1300px) {
   :root { --ui-zoom: 1.25; --side-left: 420px; --side-right: 560px; }
-  .topbar, .dropbar, .panel, .viewer-tools, .viewer-info, .viewer-empty, .modal { zoom: var(--ui-zoom); }
+  .topbar, .dropbar, .panel, .viewer-tools, .viewer-anim, .viewer-info, .viewer-empty, .modal { zoom: var(--ui-zoom); }
   .modal { max-height: calc(92dvh / var(--ui-zoom)); }
 }
 @media (min-width: 3400px) and (min-height: 1700px) {

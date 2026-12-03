@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildClips, checkGround, readAnimations, writeAnimations } from './animation.js';
 import { paintFace, readArt, readPixelMaterial, textSeed } from './pixel-art.js';
 
 // Minecraft models: cubes in bones, measured in pixels (16 = one block), with one pixel-art texture.
@@ -11,6 +12,7 @@ const KINDS = ['item', 'block', 'entity'];
 const JAVA_MIN = [-24, -16, -24];
 const JAVA_MAX = [24, 32, 24];
 const NUDGE = 0.02;
+const UV_INSET = 0.03;
 
 // corner: top-left of the face seen from outside; right and down: its axes
 const SIDES = {
@@ -295,23 +297,34 @@ export function buildMinecraft(spec, options) {
   for (const rect of rects.values()) paintFace(image.data, size, rect, rect.material, { ...rect, density });
   context.putImageData(image, 0, 0);
 
-  const group = buildGroup(String(spec.name || '').replace(/[^\w-]+/g, '_').slice(0, 60) || 'minecraft_model', faces, bones, canvas);
+  const animations = java ? [] : readAnimations(spec, bones, problems);
+  const { group, nodes } = buildGroup(String(spec.name || '').replace(/[^\w-]+/g, '_').slice(0, 60) || 'minecraft_model', faces, bones, canvas, animations.length > 0);
+  const clips = buildClips(animations, bones, nodes);
+  checkGround(group, clips, problems);
   const triangles = faces.length * 2;
-  return { group, triangles, cubes: cubes.length, problems: [...new Set(problems)], bbmodel: writeModel({ name: group.name, kind, java, bones, cubes, faces, canvas }) };
+  return { group, clips, kind, triangles, cubes: cubes.length, problems: [...new Set(problems)], bbmodel: writeModel({ name: group.name, kind, java, bones, cubes, faces, canvas, animations }) };
 }
 
-function buildGroup(name, faces, bones, canvas) {
+// Animated models are skinned: every cube follows exactly one bone
+function buildGroup(name, faces, bones, canvas, animated) {
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
   map.flipY = false;
   map.magFilter = map.minFilter = THREE.NearestFilter;
   map.generateMipmaps = false;
 
+  const group = new THREE.Group();
+  group.name = name;
+  const nodes = new Map();
+  if (animated) addSkeleton(group, bones, nodes);
+  const order = new Map([...nodes.keys()].map((bone, i) => [bone, i]));
+  const skeleton = animated && new THREE.Skeleton([...nodes.values()]);
+
   const matrixOf = boneMatrices(bones);
   const buffers = new Map();
   for (const { cube, side, rect, flipU, flipV } of faces) {
     const { finish } = rect.material;
-    if (!buffers.has(finish)) buffers.set(finish, { position: [], normal: [], uv: [], index: [] });
+    if (!buffers.has(finish)) buffers.set(finish, { position: [], normal: [], uv: [], index: [], bone: [] });
     const out = buffers.get(finish);
     const matrix = matrixOf(cube.bone).clone().multiply(turnAround(cube.origin, cube.rotation));
     const { axis, sign, right, down } = SIDES[side];
@@ -322,13 +335,14 @@ function buildGroup(name, faces, bones, canvas) {
       for (const [[k, direction], t] of [[right, u], [down, v]]) p.setComponent(k, (direction > 0 ? t : 1 - t) ? cube.to[k] : cube.from[k]);
       out.position.push(...p.applyMatrix4(matrix).multiplyScalar(1 / 16).toArray());
       out.normal.push(...normal.toArray());
-      out.uv.push((rect.x + (flipU ? 1 - u : u) * rect.w) / canvas.width, (rect.y + (flipV ? 1 - v : v) * rect.h) / canvas.width);
+      out.bone.push(order.get(cube.bone), 0, 0, 0);
+      // Slightly inside its rectangle, so the borders never show the neighbor
+      const inside = (t, length) => Math.min(length - UV_INSET, Math.max(UV_INSET, t * length));
+      out.uv.push((rect.x + inside(flipU ? 1 - u : u, rect.w)) / canvas.width, (rect.y + inside(flipV ? 1 - v : v, rect.h)) / canvas.width);
     }
     out.index.push(base, base + 2, base + 1, base, base + 3, base + 2);
   }
 
-  const group = new THREE.Group();
-  group.name = name;
   for (const [finish, data] of buffers) {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(data.position, 3));
@@ -342,11 +356,40 @@ function buildGroup(name, faces, bones, canvas) {
       material.emissive.set('#ffffff');
       material.emissiveMap = map;
     }
-    const mesh = new THREE.Mesh(geometry, material);
+    const mesh = animated ? new THREE.SkinnedMesh(geometry, material) : new THREE.Mesh(geometry, material);
     mesh.name = buffers.size > 1 ? material.name : name;
     group.add(mesh);
+    if (animated) {
+      geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(data.bone, 4));
+      geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(data.bone.map((_, i) => (i % 4 ? 0 : 1)), 4));
+      mesh.bind(skeleton, new THREE.Matrix4());
+      mesh.frustumCulled = false;
+    }
   }
-  return group;
+  return { group, nodes };
+}
+
+function addSkeleton(group, bones, nodes) {
+  // Cubes without a bone follow this one
+  const base = new THREE.Bone();
+  base.name = 'model_base';
+  group.add(base);
+  nodes.set(null, base);
+  const addChildren = (parent) => {
+    for (const bone of bones.values()) {
+      if (bone.parent !== parent) continue;
+      const node = new THREE.Bone();
+      node.name = bone.name === group.name ? `${bone.name}_bone` : bone.name;
+      const from = bones.get(parent)?.pivot || [0, 0, 0];
+      node.position.fromArray(bone.pivot.map((v, k) => (v - from[k]) / 16));
+      node.rotation.set(...bone.rotation.map(THREE.MathUtils.degToRad), 'ZYX');
+      nodes.get(parent).add(node);
+      nodes.set(bone.name, node);
+      addChildren(bone.name);
+    }
+  };
+  addChildren(null);
+  group.updateMatrixWorld(true);
 }
 
 // ---- Blockbench file ----
@@ -375,7 +418,9 @@ function displaySettings(cubes, kind) {
   };
 }
 
-function writeModel({ name, kind, java, bones, cubes, faces, canvas }) {
+const listGroups = (items) => items.flatMap((item) => (item.children ? [[item.uuid, item.name], ...listGroups(item.children)] : []));
+
+function writeModel({ name, kind, java, bones, cubes, faces, canvas, animations }) {
   const shift = java ? 8 : 0;
   const point = ([x, y, z]) => [round(shift - x), round(y), round(shift - z)];
   const turn = ([x, y, z]) => [round(-x), round(y), round(-z)];
@@ -412,6 +457,7 @@ function writeModel({ name, kind, java, bones, cubes, faces, canvas }) {
     elements.get(cube).faces[SIDES[side].java] = { uv: [u1, v1, u2, v2], texture: 0 };
   }
 
+  const boneIds = new Map();
   const childrenOf = (parent) => [
     ...cubes.filter((cube) => cube.bone === parent).map((cube) => elements.get(cube).uuid),
     ...[...bones.values()].filter((bone) => bone.parent === parent).map((bone) => ({
@@ -430,6 +476,8 @@ function writeModel({ name, kind, java, bones, cubes, faces, canvas }) {
     })).filter((bone) => bone.children.length),
   ];
 
+  const outliner = childrenOf(null);
+  for (const [id, bone] of listGroups(outliner)) boneIds.set(bone, id);
   const size = canvas.width;
   return JSON.stringify({
     meta: { format_version: '4.5', model_format: java ? 'java_block' : 'free', box_uv: false },
@@ -442,7 +490,7 @@ function writeModel({ name, kind, java, bones, cubes, faces, canvas }) {
     unhandled_root_fields: {},
     resolution: { width: size, height: size },
     elements: [...elements.values()],
-    outliner: childrenOf(null),
+    outliner,
     textures: [{
       path: '',
       name: `${name.toLowerCase()}.png`,
@@ -468,5 +516,6 @@ function writeModel({ name, kind, java, bones, cubes, faces, canvas }) {
       source: canvas.toDataURL('image/png'),
     }],
     ...(java ? { display: displaySettings(cubes, kind) } : {}),
+    ...(animations.length ? { animations: writeAnimations(animations, boneIds) } : {}),
   });
 }

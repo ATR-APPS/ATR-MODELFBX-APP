@@ -88,6 +88,7 @@ const state = {
   voxelGroup: null,
   // Model designed with cubes: { json, cubes }. Its .bbmodel is downloaded as is, without voxelizing
   native: null,
+  animation: -1,
   mode: 'orbit',
   fillScope: 'part',
   fillTolerance: 48,
@@ -300,6 +301,18 @@ function restoreAllMeshes() {
   afterObjectsChanged();
 }
 
+function renderAnimations() {
+  const clips = state.result ? state.input.animations : [];
+  // Other modes and previews work with the rest pose
+  const visible = clips.length > 0 && state.mode === 'orbit' && !viewer.preview;
+  $('viewer-anim').hidden = !visible;
+  const clip = (visible && clips[state.animation]) || null;
+  if (clip !== viewer.clip) viewer.play(clip);
+  $('anim-select').replaceChildren(new Option(t('viewer.rest'), -1, false, state.animation < 0), ...clips.map((item, i) => new Option(item.name || String(i + 1), i, false, i === state.animation)));
+  $('anim-play').disabled = !clip;
+  $('anim-play').textContent = t(viewer.paused ? 'viewer.play' : 'viewer.pause');
+}
+
 function renderWarnings(warnings) {
   ui.warnings.replaceChildren(...warnings.map((warning) => {
     const item = document.createElement('li');
@@ -461,6 +474,7 @@ function refreshPreview() {
   else if (state.reduced) viewer.setPreview(meshesToGroup(state.reduced, result.threeMaterials, result.factor));
   else if (state.removedParts.size > 0) viewer.setPreview(meshesToGroup(getActiveMeshes(), result.threeMaterials, result.factor));
   else viewer.setPreview(null);
+  renderAnimations();
 }
 
 function clearVoxels() {
@@ -565,12 +579,17 @@ async function load(list, native = null) {
     resetTextureCache();
     await Promise.all(state.result.images.map(readImageSize));
 
+    if (native) for (const warning of state.result.warnings) if (warning.key === 'warn.animations') warning.key = 'warn.nativeAnimations';
+    if (native) state.result.warnings = state.result.warnings.filter((warning) => warning.key !== 'warn.skinned');
     viewer.show(state.input.scene);
     renderStats(state.result);
     renderObjects();
     renderWarnings(state.result.warnings);
     renderTextures(state.result);
     await updateReduction();
+    state.animation = native ? 0 : -1;
+    viewer.paused = false;
+    renderAnimations();
     setBusy(getActiveMeshes().length === 0);
   } catch (error) {
     console.error(error);
@@ -731,6 +750,15 @@ async function loadFromUrl(url) {
 const clampPixels = (value) => Math.max(1, Math.min(8192, Math.round(Number(value)) || 512));
 
 $('fit').onclick = () => viewer.fit();
+$('anim-select').onchange = (event) => {
+  state.animation = Number(event.target.value);
+  viewer.paused = false;
+  renderAnimations();
+};
+$('anim-play').onclick = () => {
+  viewer.paused = !viewer.paused;
+  renderAnimations();
+};
 $('wire').onchange = (event) => viewer.setWireframe(event.target.checked);
 
 const lightSelect = $('light-mode');
@@ -880,6 +908,7 @@ onLanguageChange(() => {
   photo3d?.refreshTranslations();
   renderViewerInfo();
   renderReduction();
+  renderAnimations();
   if (state.result) {
     renderStats(state.result);
     renderObjects();

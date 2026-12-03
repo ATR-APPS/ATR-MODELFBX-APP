@@ -217,7 +217,13 @@ export class Viewer {
     this.controls.enableDamping = true;
 
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
+    this.mixer = null;
+    this.clip = null;
+    this.paused = false;
+    const clock = new THREE.Clock();
     this.renderer.setAnimationLoop(() => {
+      const delta = Math.min(0.1, clock.getDelta());
+      if (this.mixer && !this.paused) this.mixer.update(delta);
       this.controls.update();
       this.renderer.render(this.scene, this.camera);
     });
@@ -240,7 +246,23 @@ export class Viewer {
     }
   }
 
+  // Plays a clip of the model, or returns it to its rest pose
+  play(clip) {
+    this.clip = clip;
+    if (this.mixer) {
+      this.mixer.stopAllAction();
+      this.mixer.uncacheRoot(this.model);
+      this.mixer = null;
+    }
+    if (!clip || !this.model) return;
+    // The bounds of a skinned mesh are only known for its rest pose
+    this.model.traverse((object) => { if (object.isSkinnedMesh) object.frustumCulled = false; });
+    this.mixer = new THREE.AnimationMixer(this.model);
+    this.mixer.clipAction(clip).play();
+  }
+
   show(model) {
+    this.play(null);
     if (this.model) {
       this.scene.remove(this.model);
       disposeObject(this.model);
@@ -505,6 +527,9 @@ export class Viewer {
   async exportGLB({ name, scale, animations, maxTextureSize }) {
     const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
     this.clearHighlight();
+    // The file must contain the rest pose, not the current moment
+    const playing = this.clip;
+    this.play(null);
     const wasUnlit = this.lighting === 'unlit';
     if (wasUnlit) this._applyUnlitMaterials(false);
     const target = this.preview || this.model;
@@ -530,6 +555,7 @@ export class Viewer {
       });
     } finally {
       root.remove(target);
+      this.play(playing);
       this.scene.add(target);
       if (wasUnlit) this._applyUnlitMaterials(true);
       this.setWireframe(this.wireframe);

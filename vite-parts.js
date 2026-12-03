@@ -5,6 +5,7 @@ import path from 'node:path';
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 const PROMPT = path.resolve(import.meta.dirname, 'src/parts/prompt.md');
 const MINECRAFT_PROMPT = path.resolve(import.meta.dirname, 'src/parts/prompt-minecraft.md');
+const ANIMATION_PROMPT = path.resolve(import.meta.dirname, 'src/parts/prompt-animation.md');
 const MODELS = ['opus', 'sonnet'];
 const IMAGE = /^data:(image\/(?:jpeg|png|webp));base64,([a-z0-9+/=]+)$/i;
 const MAX_BODY = 40 * 1024 * 1024;
@@ -93,6 +94,31 @@ function buildMessage({ images, notes, triangles, detailed, style, kind, cubes, 
   return { type: 'user', message: { role: 'user', content } };
 }
 
+const ANIMATION_SETS = { basic: 'idle and walk', full: 'idle, walk, attack, hurt and death' };
+
+function buildAnimationMessage({ spec, render, poses, animations, notes, review, problems }) {
+  if (!Array.isArray(spec?.cubes)) throw new Error('spec');
+  const content = [
+    textBlock(`Model:\n${JSON.stringify(spec)}`),
+    textBlock('Render of the model in its rest pose. Top row: front, back, seen from +X. Bottom row: seen from -X, from above (front at the bottom), from below (front at the top).'),
+    imageBlock(render),
+  ];
+  if (poses) {
+    content.push(
+      textBlock(`Render of its current animations, one row for each in the same order (the first 6). Moments of each row: 0%, 20%, 40%, 60% and 95% of its length. Seen from the front and a little from +X, the grid is the ground.`),
+      imageBlock(poses),
+    );
+  }
+  if (Array.isArray(problems) && problems.length) content.push(textBlock(`The program reported these errors, fix them:\n${problems.slice(0, 30).join('\n')}`));
+  const wanted = ANIMATION_SETS[Object.hasOwn(ANIMATION_SETS, animations) ? animations : 'basic'];
+  if (review) content.push(textBlock('Check the poses of every animation: parts that separate or cut through others, feet under the ground or floating, wrong directions, stiff or exaggerated movement. Fix every mistake and keep what is already right.'));
+  else if (spec.animations) content.push(textBlock('Apply the change requested by the user to the current animations, or add the ones requested, and keep the others as they are.'));
+  else content.push(textBlock(`Create these animations: ${wanted}. Adapt them to this character, and add others only if the user names them.`));
+  if (notes) content.push(textBlock(`${spec.animations && !review ? 'Change requested by the user' : 'What the user wrote about this character'}:\n${String(notes).slice(0, 4000)}`));
+  content.push(textBlock('Reply with {"animations":[...]} only, with every animation complete.'));
+  return { type: 'user', message: { role: 'user', content } };
+}
+
 // Keeps these runs independent when the dev server was started from a Claude Code session
 function cleanEnv() {
   const env = { ...process.env };
@@ -131,7 +157,7 @@ function runClaude({ model, prompt, message, send }) {
       if (type === 'message_start') written = '';
       if (type !== 'content_block_delta' || delta.type !== 'text_delta') return;
       written += delta.text;
-      const count = written.split(/"shape"|"from"/).length - 1;
+      const count = written.split(/"shape"|"from"|"length"/).length - 1;
       if (count !== parts) send({ type: 'progress', parts: (parts = count) });
     } else if (event.type === 'result') {
       if (event.is_error || event.subtype !== 'success') finish({ type: 'error', code: 'claude', message: String(event.result || event.subtype).slice(0, 400) });
@@ -196,8 +222,13 @@ export function partsBuilder() {
           const body = await readJson(req);
           if (!MODELS.includes(body.model)) throw new Error('model');
           model = body.model;
-          prompt = body.style === 'minecraft' ? MINECRAFT_PROMPT : PROMPT;
-          message = buildMessage(body);
+          if (body.task === 'animate') {
+            prompt = ANIMATION_PROMPT;
+            message = buildAnimationMessage(body);
+          } else {
+            prompt = body.style === 'minecraft' ? MINECRAFT_PROMPT : PROMPT;
+            message = buildMessage(body);
+          }
         } catch {
           release();
           return reply(400, { code: 'request' });

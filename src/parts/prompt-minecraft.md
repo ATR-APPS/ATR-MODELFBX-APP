@@ -51,6 +51,9 @@ Use art for faces, eyes, emblems, buttons, buckles, stitches, screens, belly pat
 - "mirror":true adds a copy on the other side of x = 0 in the same bone (horns, ears that do not move, buttons).
 - A cube with no thickness in one axis is a flat plane drawn on both sides: use it with art or holes for leaves, flowers, feathers, whiskers, fins, chains.
 
+## animations
+Another specialist writes them later, so do not create any. If the current model has "animations", leave that field out of your answer and the program keeps them; keep also the names and pivots of its bones.
+
 Use at most 2 decimals. Write compact JSON. Every bone, material and drawing you mention must exist. Copies made by mirror and mirrorAs count towards the cube limit.
 
 # Example (a small lantern block)

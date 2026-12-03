@@ -250,7 +250,9 @@ export function buildModel(spec, options) {
 }
 
 export function disposeModel(group) {
-  for (const { geometry, material } of group.children) {
+  for (const { geometry, material, skeleton } of group.children) {
+    if (!geometry) continue;
+    skeleton?.dispose();
     geometry.dispose();
     material.map.dispose();
     material.normalMap?.dispose();
@@ -258,7 +260,7 @@ export function disposeModel(group) {
   }
 }
 
-export async function exportModel(group) {
-  const data = await new GLTFExporter().parseAsync(group, { binary: true });
+export async function exportModel(group, animations = []) {
+  const data = await new GLTFExporter().parseAsync(group, { binary: true, animations });
   return new File([data], `${group.name}.glb`, { type: 'model/gltf-binary' });
 }
