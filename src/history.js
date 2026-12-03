@@ -79,6 +79,12 @@ export async function saveModel(item, data, id = crypto.randomUUID()) {
   return id;
 }
 
+// Keeps its id and date, so the same copy can be opened twice without repeating models
+export const restoreModel = (item, data) => withStores('readwrite', (items, store) => {
+  items.put(item);
+  store.put({ ...data, id: item.id });
+});
+
 export const deleteModel = (id) => withStores('readwrite', (items, store) => {
   items.delete(id);
   store.delete(id);

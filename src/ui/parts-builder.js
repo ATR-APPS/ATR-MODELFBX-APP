@@ -1,6 +1,8 @@
+import { ClaudeError, askClaude as askText, checkClaude, wasConnected } from '../claude.js';
 import { contentHash, getModel, saveModel } from '../history.js';
 import { t } from '../i18n.js';
 import { $, formatInt } from '../utils.js';
+import { createConnect } from './connect-claude.js';
 import { lockPage, showPage } from './pages.js';
 import { openBlockbench } from '../parts/bbmodel.js';
 import { buildModel, disposeModel, exportModel, parseSpec } from '../parts/build.js';
@@ -20,8 +22,6 @@ const MAX_IMAGE_SIDE = 1568;
 const MIN_TRIANGLES = 300;
 const MAX_TRIANGLES = 100000;
 const imageIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 16l4.5-4.5L12 15l3-3 5 5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="15.5" cy="9" r="1.4" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
-// Claude Code runs on this computer, behind the Vite server: the published web cannot reach it
-export const LOCAL_APP = import.meta.env.DEV && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 
 const CHOICES = {
   triangles: ['2000', '5000', '15000', '40000'],
@@ -111,13 +111,6 @@ export const describeNative = (native) => ({
 
 const nativeOf = ({ bbmodel, pack, kind, cubes, frames, emitters, animations, box }) => ({ json: bbmodel, pack, kind, cubes, frames, emitters, animations, box });
 
-class PartsError extends Error {
-  constructor(code, message = '') {
-    super(message);
-    this.code = code;
-  }
-}
-
 export function createPartsBuilder({ onModelGenerated }) {
   const page = $('pb-page');
   const dropZone = $('pb-drop');
@@ -133,6 +126,7 @@ export function createPartsBuilder({ onModelGenerated }) {
   const modifyBtn = $('pb-modify');
   const animateBtn = $('pb-animate');
   const generateBtn = $('pb-generate');
+  const connectBtn = $('pb-connect');
 
   const options = { ...DEFAULTS };
   const useOptions = (values) => {
@@ -153,6 +147,7 @@ export function createPartsBuilder({ onModelGenerated }) {
   let photos = (spec && read(PHOTOS_KEY)) || [];
   let built = 0;
   let available = null;
+  let connection = null;
   let job = null;
 
   const buildOptions = () => ({
@@ -206,7 +201,9 @@ export function createPartsBuilder({ onModelGenerated }) {
     status.hidden = available === true;
     status.classList.toggle('offline', available === false);
     if (available === null) status.textContent = t('parts.checking');
-    else status.textContent = t(LOCAL_APP ? 'parts.missing' : 'parts.localOnly');
+    else status.textContent = t(connection === 'missing' ? 'parts.missing' : 'parts.off');
+    connectBtn.hidden = busy || available !== false;
+    generateBtn.hidden = !connectBtn.hidden;
   }
 
   function renderImages() {
@@ -237,55 +234,33 @@ export function createPartsBuilder({ onModelGenerated }) {
     renderImages();
   }
 
-  async function checkStatus() {
-    if (!LOCAL_APP) {
-      available = false;
-      render();
-      return;
-    }
-    try {
-      const response = await fetch('/__parts/status', { method: 'POST' });
-      const data = await response.json();
-      available = Boolean(data.ok);
-    } catch {
-      available = false;
-    }
+  // null while it is being checked
+  function setStatus(value) {
+    connection = value;
+    available = value && value === 'ready';
     render();
   }
 
+  async function checkStatus() {
+    setStatus(wasConnected() ? await checkClaude() : 'off');
+  }
+
+  const connect = createConnect({ onStatus: setStatus });
+
   async function askClaude(body, signal, onParts, parse = parseSpec) {
-    const response = await fetch('/__parts/generate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal,
+    const text = await askText(body, signal, onParts).catch((error) => {
+      if (['off', 'missing'].includes(error.code)) setStatus(error.code);
+      throw error;
     });
-    if (!response.ok) throw new PartsError((await response.json().catch(() => ({}))).code || 'claude');
-    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-    let pending = '';
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) throw new PartsError('closed');
-      pending += value;
-      const lines = pending.split('\n');
-      pending = lines.pop();
-      for (const line of lines) {
-        const event = JSON.parse(line);
-        if (event.type === 'progress') onParts(event.parts);
-        else if (event.type === 'error') throw new PartsError(event.code, event.message);
-        else if (event.type === 'result') {
-          try {
-            return parse(event.text);
-          } catch {
-            throw new PartsError('answer');
-          }
-        }
-      }
+    try {
+      return parse(text);
+    } catch {
+      throw new ClaudeError('answer');
     }
   }
 
   function describe(error) {
-    const known = ['complete', 'missing', 'timeout', 'busy', 'answer', 'closed'];
+    const known = ['complete', 'missing', 'timeout', 'busy', 'answer', 'closed', 'off'];
     if (known.includes(error.code)) return t(`parts.error.${error.code}`);
     return t('parts.error.other', { message: error.message || error.code || String(error) });
   }
@@ -304,7 +279,7 @@ export function createPartsBuilder({ onModelGenerated }) {
     const result = isMinecraft(candidate)
       ? candidate.imported ? buildMinecraft(candidate, { kind: 'auto', cubes: cubesLimit(candidate), pixels: candidate.density }) : buildMinecraft(candidate, { kind: options.kind, cubes: Number(options.cubes), pixels: Number(options.pixels), still: options.motion === 'off', particles: options.particles === 'on' })
       : buildModel(candidate, { ...buildOptions(), photos: pixels });
-    if (!result.triangles) throw new PartsError('answer');
+    if (!result.triangles) throw new ClaudeError('answer');
     return result;
   }
 
@@ -445,7 +420,7 @@ export function createPartsBuilder({ onModelGenerated }) {
           const { imported } = candidate;
           const wanted = ANIMATION_SETS[options.animations] || ANIMATION_SETS.basic;
           const missing = wanted.filter((name) => !(candidate.animations || []).some((item) => item.name.toLowerCase().includes(name)));
-          if (imported && !request.notes && !missing.length) throw new PartsError('complete');
+          if (imported && !request.notes && !missing.length) throw new ClaudeError('complete');
           const base = { task: 'animate', model: options.model, animations: options.animations, missing, particles: request.particles, notes: request.notes };
           const still = checkedBuild({ ...candidate, animations: undefined }, pixels);
           const sheet = renderSheet(still.group);
@@ -460,7 +435,7 @@ export function createPartsBuilder({ onModelGenerated }) {
             const added = (extras.animations || []).filter((item) => next.animations.includes(item.name));
             if (imported ? extras.animations?.length && !added.length : !next.clips.length && !(extras.particles && !extras.animations)) {
               disposeModel(next.group);
-              throw new PartsError('answer');
+              throw new ClaudeError('answer');
             }
             if (result) disposeModel(result.group);
             result = next;
@@ -490,7 +465,7 @@ export function createPartsBuilder({ onModelGenerated }) {
           await paint();
           candidate = candidate.imported ? applyChanges(candidate, extras, ['textureAnimation', 'particles']) : { ...candidate, ...extras };
           result = checkedBuild(candidate, pixels);
-          if (!result.frames && !result.emitters.length) throw new PartsError('answer');
+          if (!result.frames && !result.emitters.length) throw new ClaudeError('answer');
         };
 
         if (mode === 'animate' && isMob()) await animate();
@@ -640,6 +615,7 @@ export function createPartsBuilder({ onModelGenerated }) {
   }
   $('parts-open').addEventListener('click', open);
   $('pb-cancel').addEventListener('click', () => job?.abort());
+  connectBtn.addEventListener('click', connect);
   applyBtn.addEventListener('click', () => run('apply'));
   animateBtn.addEventListener('click', () => run('animate'));
   modifyBtn.addEventListener('click', () => run('modify'));

@@ -12,8 +12,14 @@ Convert 3D models to **FBX**, **OBJ**, **GLB** or a Minecraft-style **Blockbench
 - **Textures:** extracts the original image files, with optional optimization (power-of-two sizes with a maximum, or an exact size, plus high-quality compression).
 - **Model:** removes duplicate vertices and reduces polygons while preserving UVs and materials.
 - **My models:** models generated with Claude and Blockbench files you open are kept in the browser, with a thumbnail and everything needed to continue them. Several can be joined in a single Minecraft pack.
-- **Animate or modify Blockbench files (local only):** Claude adds animations, particles, animated textures, colors or new parts to any `.bbmodel` made of cubes, keeping its original texture and animations.
-- **Image to 3D by parts (local only):** Claude builds a clean model from images or a description, with style presets (low-poly, soft cartoon, sci-fi, urban realism) and a triangle and texture budget. The Minecraft preset designs items, blocks and mobs with cubes, bones and pixel art, and downloads them as `.bbmodel`. Mobs can include animations (idle, walk, attack, hurt, death), which play in the viewer and are kept in `.bbmodel` and GLB. Textures can be animated (`.mcmeta`) and models can have vanilla particles. **Minecraft pack** downloads a ZIP for Java 1.21.4+: resource pack and data pack for items and blocks, plus files for Nexo, Oraxen and ItemsAdder, or for MythicMobs with ModelEngine or BetterModel if it is a mob. It needs the app running with `npm run dev` and [Claude Code](https://claude.com/claude-code) installed and signed in on the same computer. The images and text you enter are sent to Claude.
+- **Animate or modify Blockbench files (needs Claude Code):** Claude adds animations, particles, animated textures, colors or new parts to any `.bbmodel` made of cubes, keeping its original texture and animations.
+- **Image to 3D by parts (needs Claude Code):** Claude builds a clean model from images or a description, with style presets (low-poly, soft cartoon, sci-fi, urban realism) and a triangle and texture budget. The Minecraft preset designs items, blocks and mobs with cubes, bones and pixel art, and downloads them as `.bbmodel`. Mobs can include animations (idle, walk, attack, hurt, death), which play in the viewer and are kept in `.bbmodel` and GLB. Textures can be animated (`.mcmeta`) and models can have vanilla particles. **Minecraft pack** downloads a ZIP for Java 1.21.4+: resource pack and data pack for items and blocks, plus files for Nexo, Oraxen and ItemsAdder, or for MythicMobs with ModelEngine or BetterModel if it is a mob. The images and text you enter are sent to Claude.
+
+## Connecting Claude
+
+The features that use Claude run on your own [Claude Code](https://claude.com/claude-code), installed and signed in on your Windows computer, with [Node.js](https://nodejs.org). In **Image to 3D**, press **Connect Claude**, download the connector and open it. It stays in `%LOCALAPPDATA%\ATR-Claude` and starts with Windows. To remove it, open the same file again and type `Q`.
+
+The connector (`connector/atr-claude.mjs`) only listens on `127.0.0.1`, only accepts requests from the published web, and runs Claude without tools, so it cannot read or change your files. On other systems: `node connector/atr-claude.mjs serve`. With `npm run dev` it is not needed.
 
 ## Development
 
@@ -40,6 +46,7 @@ For bugs or ideas, open an [issue](https://github.com/ATR-APPS/ATR-MODELFBX-APP/
 ## Project structure
 
 ```
+connector/             connects the published web with Claude Code
 src/
   main.js              UI and main flow
   files.js             file and ZIP reading

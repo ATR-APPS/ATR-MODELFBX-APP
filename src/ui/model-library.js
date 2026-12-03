@@ -1,4 +1,5 @@
 import { buildZip } from '../files.js';
+import { readBackup, writeBackup } from '../backup.js';
 import { deleteModel, getModel, listModels, renameModel } from '../history.js';
 import { describeError, getLanguage, t } from '../i18n.js';
 import { openBlockbench } from '../parts/bbmodel.js';
@@ -120,7 +121,7 @@ export function createModelLibrary({ onOpen, onRename, onDelete }) {
     const count = (value) => items.filter((item) => item.kind === value).length;
     const kinds = KINDS.filter(count);
     if (!kinds.includes(kind)) kind = 'all';
-    $('lib-filters').hidden = !items.length;
+    for (const id of ['lib-kinds', 'lib-search', 'lib-export']) $(id).hidden = !items.length;
     $('lib-kinds').replaceChildren(...['all', ...kinds].map((value) => {
       const button = Object.assign(document.createElement('button'), { type: 'button', className: value === kind ? 'on' : '' });
       button.setAttribute('aria-pressed', value === kind);
@@ -205,6 +206,22 @@ export function createModelLibrary({ onOpen, onRename, onDelete }) {
       else selected.add(item.id);
     }
     render();
+  };
+  $('lib-export').onclick = () => run(async () => {
+    progress.textContent = t('library.exporting');
+    download(await writeBackup(items), `${t('library.backupFile')}.zip`);
+    progress.textContent = '';
+  });
+  $('lib-import').onclick = () => $('lib-import-file').click();
+  $('lib-import-file').onchange = ({ target }) => {
+    const [file] = target.files;
+    target.value = '';
+    if (!file) return;
+    run(async () => {
+      const count = await readBackup(file);
+      await refresh();
+      progress.textContent = t('library.imported', { count });
+    });
   };
   search.oninput = render;
   $('lib-open').onclick = open;

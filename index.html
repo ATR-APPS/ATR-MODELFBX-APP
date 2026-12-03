@@ -321,9 +321,14 @@
   </main>
 
   <section id="lib-page" class="page" tabindex="-1" data-i18n-label="library.title" hidden>
-    <div id="lib-filters" class="lib-filters" hidden>
+    <div class="lib-filters">
       <div id="lib-kinds" class="lib-kinds" role="group" data-i18n-label="library.filter"></div>
+      <div class="lib-tools">
+      <button id="lib-import" type="button" class="btn btn-sm" data-i18n="library.import" data-i18n-title="library.importTitle"></button>
+      <button id="lib-export" type="button" class="btn btn-sm" data-i18n="library.export" data-i18n-title="library.exportTitle"></button>
+      <input id="lib-import-file" type="file" accept=".zip" hidden>
       <input id="lib-search" class="p3d-url" type="search" data-i18n-placeholder="library.search" data-i18n-label="library.search">
+      </div>
     </div>
     <div class="page-body">
       <p id="lib-empty" class="lib-empty" hidden></p>
@@ -337,6 +342,23 @@
       </div>
     </footer>
   </section>
+
+  <dialog id="connect-dialog" class="ask" aria-labelledby="connect-title">
+    <div class="ask-body">
+      <h2 id="connect-title" data-i18n="connect.open"></h2>
+      <ol class="connect-steps">
+        <li data-i18n="connect.step1"></li>
+        <li data-i18n="connect.step2"></li>
+        <li data-i18n="connect.step3"></li>
+      </ol>
+      <p class="connect-note"><span data-i18n="connect.needs"></span> <a href="https://claude.com/claude-code" target="_blank" rel="noopener">Claude Code</a> + <a href="https://nodejs.org" target="_blank" rel="noopener">Node.js</a></p>
+      <p id="connect-status" class="connect-status" role="status"></p>
+      <div class="ask-actions">
+        <button id="connect-close" type="button" class="btn" data-i18n="library.cancel"></button>
+        <a id="connect-download" class="btn pb-generate" download="connect-claude.cmd" data-i18n="library.download"></a>
+      </div>
+    </div>
+  </dialog>
 
   <dialog id="pack-dialog" class="ask" aria-labelledby="pack-title">
     <form method="dialog">
@@ -444,6 +466,7 @@
         <button id="pb-animate" type="button" class="btn" data-i18n="parts.animate" data-i18n-title="parts.animateTitle" hidden></button>
         <button id="pb-modify" type="button" class="btn" data-i18n="parts.modify" data-i18n-title="parts.modifyTitle" hidden></button>
         <button id="pb-cancel" type="button" class="btn" data-i18n="parts.cancel" hidden></button>
+        <button id="pb-connect" type="button" class="btn pb-generate" data-i18n="connect.open" hidden></button>
         <button id="pb-generate" type="button" class="btn pb-generate" data-i18n="parts.generate" disabled></button>
       </div>
     </footer>
