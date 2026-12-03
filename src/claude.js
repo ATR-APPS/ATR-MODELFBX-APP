@@ -17,6 +17,16 @@ export class ClaudeError extends Error {
 // The browser can ask for permission to reach this computer, so it is not tried before the person wants to connect
 export const wasConnected = () => LOCAL_APP || localStorage.getItem(USED_KEY) === '1';
 
+// 'granted', 'prompt' or 'denied'; empty in browsers that do not ask for permission to reach this computer
+export async function connectionPermission() {
+  for (const name of ['loopback-network', 'local-network-access']) {
+    try {
+      return (await navigator.permissions.query({ name })).state;
+    } catch {}
+  }
+  return '';
+}
+
 // 'ready', 'missing' (there is no Claude Code) or 'off' (the connector does not answer)
 export async function checkClaude() {
   try {
