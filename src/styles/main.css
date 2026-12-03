@@ -571,6 +571,40 @@ label.row { cursor: pointer; }
 .p3d-bar { height: 3px; width: 100%; background: var(--border); overflow: hidden; }
 .p3d-bar-fill { height: 100%; width: 0%; background: var(--accent); transition: width 0.35s ease; }
 
+/* Image to 3D by parts */
+.photo3d-btn[hidden], .modal-actions .btn[hidden] { display: none; }
+.pb-drop { width: 100%; aspect-ratio: auto; min-height: 130px; flex: 1; color: inherit; font: inherit; }
+.pb-drop.disabled { opacity: 0.5; pointer-events: none; }
+.pb-thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+.pb-thumbs:empty { display: none; }
+.pb-thumb { position: relative; aspect-ratio: 4 / 3; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); overflow: hidden; }
+.pb-thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.pb-notes-label { font-size: 13px; margin-bottom: -6px; }
+.pb-notes {
+  width: 100%; padding: 9px 11px; resize: vertical; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--bg); color: var(--text); font: inherit; font-size: 13px;
+}
+.pb-notes:focus { outline: none; border-color: var(--border-strong); }
+.row .pb-num { width: 100px; }
+.pb-help, .pb-current { margin: 0; font-size: 12px; color: var(--muted); }
+.pb-current { color: var(--text); overflow-wrap: anywhere; }
+.pb-style-title { font-size: 14px; font-weight: 500; }
+.pb-styles { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; }
+.pb-styles button {
+  display: flex; flex-direction: column; padding: 0; overflow: hidden; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 9px; background: var(--bg); color: var(--muted);
+  font: inherit; font-size: 12px; font-weight: 500; line-height: 1.25;
+}
+.pb-styles button:hover { border-color: var(--border-strong); color: var(--text); }
+.pb-styles button.on { border-color: var(--text); color: var(--text); }
+.pb-styles button:disabled { opacity: 0.5; cursor: default; }
+.pb-styles button > span:last-child { flex: 1; display: grid; place-items: center; width: 100%; min-height: 38px; padding: 4px 6px; text-align: center; }
+.pb-style-picture { width: 100%; aspect-ratio: 4 / 3; display: grid; place-items: center; background: var(--surface-2) center / cover no-repeat; }
+.pb-style-picture svg { width: 30px; height: 30px; }
+.pb-info { flex-direction: column; align-items: flex-start; gap: 4px; }
+.pb-bar .p3d-bar-fill { width: 30%; animation: pb-slide 1.4s ease-in-out infinite; }
+@keyframes pb-slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+
 /* ---------- Responsive ----------
    Wide:    edit panel | viewer | settings, full-height app
    Compact: viewer (sticky) | both panels stacked, page scrolls

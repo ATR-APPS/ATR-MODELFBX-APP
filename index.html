@@ -17,6 +17,10 @@
       <span>ATR MODELFBX</span>
     </div>
     <div class="top-actions">
+    <button id="parts-open" type="button" class="photo3d-btn" data-i18n-title="parts.openTitle" data-i18n-label="parts.open">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 7 5.8v5.4l5 2.8 5-2.8V5.8zM7 5.8l5 2.8 5-2.8M12 8.6V14M7 11.2l-4 2.3v4.7L7 20.5l5-2.8V14M17 11.2l4 2.3v4.7l-4 2.3-5-2.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+      <span data-i18n="parts.open"></span>
+    </button>
     <button id="photo3d-open" type="button" class="photo3d-btn" data-i18n-title="photo3d.openTitle">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-2h6l2 2h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
       <span data-i18n="photo3d.open"></span>
@@ -260,6 +264,77 @@
       </aside>
     </section>
   </main>
+
+  <div id="pb-modal" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="pb-title">
+      <div class="modal-head">
+        <h2 id="pb-title" data-i18n="parts.title"></h2>
+        <button id="pb-close" type="button" class="modal-close" data-i18n-label="parts.cancel">×</button>
+      </div>
+      <div class="modal-body">
+        <section class="p3d-photos">
+          <button id="pb-drop" type="button" class="p3d-slot pb-drop">
+            <span class="p3d-placeholder">
+              <span class="p3d-slot-name" data-i18n="parts.drop"></span>
+              <span class="p3d-slot-tag" data-i18n="parts.dropHint"></span>
+            </span>
+          </button>
+          <input id="pb-file" type="file" accept="image/*" multiple hidden>
+          <div id="pb-thumbs" class="pb-thumbs"></div>
+          <label class="pb-notes-label" for="pb-notes" data-i18n="parts.notes"></label>
+          <textarea id="pb-notes" class="pb-notes" rows="3" maxlength="4000" data-i18n-placeholder="parts.notesHint"></textarea>
+        </section>
+
+        <section class="p3d-controls">
+          <div class="p3d-opts">
+            <span class="pb-style-title" data-i18n="parts.style"></span>
+            <div class="pb-styles" role="radiogroup" data-i18n-label="parts.style" data-option="style"></div>
+            <p id="pb-style-hint" class="pb-help"></p>
+            <div class="row">
+              <label for="pb-triangles" data-i18n="parts.triangles"></label>
+              <input id="pb-triangles" class="num pb-num" type="number" step="100">
+            </div>
+            <div class="seg four" role="radiogroup" data-i18n-label="parts.triangles" data-option="triangles"></div>
+            <div class="row">
+              <span data-i18n="parts.textureSize"></span>
+              <div class="seg four p3d-seg" role="radiogroup" data-i18n-label="parts.textureSize" data-option="textureSize"></div>
+            </div>
+            <div class="row">
+              <span data-i18n="parts.texture"></span>
+              <div class="seg two p3d-seg" role="radiogroup" data-i18n-label="parts.texture" data-option="texture"></div>
+            </div>
+            <div class="row">
+              <span data-i18n="parts.shading"></span>
+              <div class="seg three p3d-seg" role="radiogroup" data-i18n-label="parts.shading" data-option="shading"></div>
+            </div>
+            <div class="row">
+              <span data-i18n="parts.model"></span>
+              <div class="seg two p3d-seg" role="radiogroup" data-i18n-label="parts.model" data-option="model"></div>
+            </div>
+            <div class="row">
+              <span data-i18n="parts.reviews"></span>
+              <div class="seg three p3d-seg" role="radiogroup" data-i18n-label="parts.reviews" data-option="reviews"></div>
+            </div>
+            <p class="pb-help" data-i18n="parts.reviewsHint"></p>
+          </div>
+          <div class="p3d-server pb-info">
+            <p id="pb-current" class="pb-current" hidden></p>
+            <p id="pb-status" class="p3d-server-status"></p>
+          </div>
+        </section>
+      </div>
+      <div id="pb-bar" class="p3d-bar pb-bar" hidden><div class="p3d-bar-fill"></div></div>
+      <div class="modal-foot">
+        <span id="pb-progress" class="p3d-progress" role="status"></span>
+        <div class="modal-actions">
+          <button id="pb-cancel" type="button" class="btn btn-sm" data-i18n="parts.cancel"></button>
+          <button id="pb-apply" type="button" class="btn btn-sm" data-i18n="parts.apply" data-i18n-title="parts.applyTitle" hidden></button>
+          <button id="pb-modify" type="button" class="btn btn-sm" data-i18n="parts.modify" data-i18n-title="parts.modifyTitle" hidden></button>
+          <button id="pb-generate" type="button" class="btn btn-sm primary" data-i18n="parts.generate" disabled></button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <div id="photo3d-modal" class="modal-backdrop" hidden>
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="p3d-title">

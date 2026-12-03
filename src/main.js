@@ -14,12 +14,16 @@ import { findPartFromHit, buildPartHighlightGeometry, filterMeshByRemovedParts }
 import { createDropdown } from './ui/dropdown.js';
 import { createColorPicker } from './ui/color-picker.js';
 import { createPhotoTo3D } from './ui/photo-to-3d.js';
+import { createPartsBuilder } from './ui/parts-builder.js';
 import { showGithubStars } from './ui/github-stars.js';
 import { containsModel, readFiles, buildZip } from './files.js';
 import { t, getLanguage, setLanguage, onLanguageChange, applyTranslations, describeError } from './i18n.js';
 import { $, formatInt, formatBytes, download } from './utils.js';
 
 const DRACO_PATH = `${import.meta.env.BASE_URL}draco/`;
+
+// The local Hunyuan3D server is paused, not removed: set this to true to bring its button back
+const PHOTO3D_ENABLED = false;
 
 const FORMATS = {
   fbx: { main: 'download.fbx', model: 'download.fbxOnly' },
@@ -59,9 +63,13 @@ const ui = {
 
 const viewer = new Viewer($('viewer'));
 const sizeDropdown = createDropdown($('size-sel'));
-const photo3d = createPhotoTo3D({
+const partsBuilder = createPartsBuilder({
   onModelGenerated: (file) => load([file]),
 });
+$('photo3d-open').hidden = !PHOTO3D_ENABLED;
+const photo3d = PHOTO3D_ENABLED ? createPhotoTo3D({
+  onModelGenerated: (file) => load([file]),
+}) : null;
 
 const state = {
   input: null,
@@ -853,7 +861,8 @@ onLanguageChange(() => {
   renderLanguage();
   renderFormat();
   sizeDropdown.render();
-  photo3d.refreshTranslations();
+  partsBuilder.refreshTranslations();
+  photo3d?.refreshTranslations();
   renderViewerInfo();
   renderReduction();
   if (state.result) {
