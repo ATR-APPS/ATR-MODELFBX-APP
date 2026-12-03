@@ -484,7 +484,7 @@ export async function buildServerPack(models, language, packName) {
     ids.add(id);
     return { ...native, id };
   });
-  const base = named.length === 1 ? named[0].id : modelId(packName);
+  const base = packName ? modelId(packName) : named[0].id;
   const title = titleOf(base);
   const mobs = named.filter(({ kind }) => kind === 'entity');
   const items = await Promise.all(named.filter(({ kind }) => kind !== 'entity').map(async (item) => {

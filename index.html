@@ -20,27 +20,21 @@
           <svg class="menu-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
         <div id="menu-list" class="menu-list" hidden>
+          <button id="menu-model" type="button" class="menu-item" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 7v10l9 5 9-5V7z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M3 7l9 5 9-5M12 12v10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+            <span data-i18n="nav.model"></span>
+          </button>
           <button id="menu-file" type="button" class="menu-item">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0-4 4m4-4 4 4M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            <span>
-              <span class="menu-name" data-i18n="start.file"></span>
-              <span class="menu-text" data-i18n="start.fileText"></span>
-            </span>
+            <span data-i18n="start.file"></span>
           </button>
           <button id="parts-open" type="button" class="menu-item">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 7 5.8v5.4l5 2.8 5-2.8V5.8zM7 5.8l5 2.8 5-2.8M12 8.6V14M7 11.2l-4 2.3v4.7L7 20.5l5-2.8V14M17 11.2l4 2.3v4.7l-4 2.3-5-2.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
-            <span>
-              <span class="menu-name" data-i18n="parts.open"></span>
-              <span class="menu-text" data-i18n="start.createText"></span>
-              <span class="start-note" data-i18n="start.local" hidden></span>
-            </span>
+            <span data-i18n="parts.open"></span>
           </button>
           <button id="lib-open" type="button" class="menu-item">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6.5v6.5H4zM13.5 4H20v6.5h-6.5zM4 13.5h6.5V20H4zM13.5 13.5H20V20h-6.5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
-            <span>
-              <span class="menu-name" data-i18n="library.title"></span>
-              <span class="menu-text" data-i18n="start.libraryText"></span>
-            </span>
+            <span data-i18n="library.title"></span>
           </button>
         </div>
       </div>
@@ -48,11 +42,6 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-2h6l2 2h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
         <span data-i18n="photo3d.open"></span>
         <span id="photo3d-dot" class="status-dot off" aria-hidden="true"></span>
-      </button>
-      <button id="pick" type="button" class="photo3d-btn file-btn" hidden>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 7v10l9 5 9-5V7z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M3 7l9 5 9-5M12 12v10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
-        <span id="fname" class="fname"></span>
-        <span class="file-change" data-i18n="drop.change"></span>
       </button>
       <input id="file" type="file" multiple accept=".bbmodel,.glb,.gltf,.bin,.fbx,.obj,.mtl,.dae,.stl,.ply,.zip,.png,.jpg,.jpeg,.webp,.tga,.bmp,.tif,.tiff,.dds" hidden>
     </nav>
@@ -171,13 +160,11 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0-4 4m4-4 4 4M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
               <span class="start-name" data-i18n="start.file"></span>
               <span class="start-text" data-i18n="start.fileText"></span>
-              <span class="formats"><span>GLB</span><span>FBX</span><span>OBJ</span><span>DAE</span><span>STL</span><span>PLY</span><span>ZIP</span><span>BBMODEL</span></span>
             </button>
             <button id="start-create" type="button" class="start-card">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 7 5.8v5.4l5 2.8 5-2.8V5.8zM7 5.8l5 2.8 5-2.8M12 8.6V14M7 11.2l-4 2.3v4.7L7 20.5l5-2.8V14M17 11.2l4 2.3v4.7l-4 2.3-5-2.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
               <span class="start-name" data-i18n="parts.open"></span>
               <span class="start-text" data-i18n="start.createText"></span>
-              <span class="start-note" data-i18n="start.local" hidden></span>
             </button>
             <button id="start-library" type="button" class="start-card">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6.5v6.5H4zM13.5 4H20v6.5h-6.5zM4 13.5h6.5V20H4zM13.5 13.5H20V20h-6.5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
@@ -209,6 +196,11 @@
       <aside id="right-panel" class="panel" hidden>
         <div class="panel-scroll">
         <div class="panel-body">
+        <div class="file-row">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 7v10l9 5 9-5V7z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M3 7l9 5 9-5M12 12v10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+          <span id="fname" class="fname"></span>
+          <button id="pick" type="button" class="btn btn-sm" data-i18n="drop.change"></button>
+        </div>
         <dl id="stats" class="stats"></dl>
 
         <div id="panel-tabs" class="p3d-tabs panel-tabs" role="tablist">
@@ -335,12 +327,22 @@
     <footer class="page-foot">
       <p id="lib-progress" class="p3d-progress" role="status"></p>
       <div id="lib-foot" class="lib-foot" hidden>
-        <input id="lib-pack-name" class="p3d-url" type="text" maxlength="40" data-i18n-placeholder="library.packName" data-i18n-label="library.packName">
         <button id="lib-all" type="button" class="btn"></button>
         <button id="lib-pack" type="button" class="btn primary"></button>
       </div>
     </footer>
   </section>
+
+  <dialog id="pack-dialog" class="ask" aria-labelledby="pack-title">
+    <form method="dialog">
+      <h2 id="pack-title" data-i18n="library.packName"></h2>
+      <input id="lib-pack-name" class="p3d-url" type="text" maxlength="40" autocomplete="off" data-i18n-placeholder="library.packDefault" aria-labelledby="pack-title">
+      <div class="ask-actions">
+        <button id="pack-cancel" type="button" class="btn" data-i18n="library.cancel"></button>
+        <button type="submit" value="ok" class="btn pb-generate" data-i18n="library.download"></button>
+      </div>
+    </form>
+  </dialog>
 
   <section id="pb-page" class="page" tabindex="-1" data-i18n-label="parts.open" hidden>
     <div class="page-body pb-layout">

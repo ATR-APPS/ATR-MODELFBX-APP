@@ -177,7 +177,7 @@ export function createModelLibrary({ onOpen, onRename, onDelete }) {
       models.push({ name: item.name, native });
     }
     const { id, entries } = await buildServerPack(models, getLanguage(), packName.value.trim() || t('library.packDefault'));
-    download(await buildZip(entries, id), `${id}_minecraft.zip`);
+    download(await buildZip(entries, id), `${id}.zip`);
     progress.textContent = '';
   }
 
@@ -187,7 +187,16 @@ export function createModelLibrary({ onOpen, onRename, onDelete }) {
     await run(refresh);
   }
 
-  packBtn.onclick = () => run(downloadPack);
+  // The name is asked when downloading
+  const dialog = $('pack-dialog');
+  packBtn.onclick = () => {
+    dialog.returnValue = '';
+    dialog.showModal();
+    packName.select();
+  };
+  $('pack-cancel').onclick = () => dialog.close();
+  dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close(); });
+  dialog.addEventListener('close', () => { if (dialog.returnValue === 'ok') run(downloadPack); });
   allBtn.onclick = () => {
     const all = packable();
     const clear = allSelected(all);

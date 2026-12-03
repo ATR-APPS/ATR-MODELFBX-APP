@@ -18,6 +18,7 @@ export function showPage(name = 'work') {
     if (key === name) $(button).setAttribute('aria-current', 'page');
     else $(button).removeAttribute('aria-current');
   }
+  $('menu-model').hidden = name === 'work' || !$('work').classList.contains('has-model');
   const label = $('menu-label');
   label.dataset.i18n = PAGES[name]?.[2] || 'nav.menu';
   label.textContent = t(label.dataset.i18n);
@@ -32,7 +33,7 @@ export function lockPage(value) {
   for (const button of document.querySelectorAll('.top-nav button, .brand')) button.disabled = value;
 }
 
-document.querySelector('.brand').addEventListener('click', () => showPage());
+for (const button of [document.querySelector('.brand'), $('menu-model')]) button.addEventListener('click', () => showPage());
 const menu = $('menu');
 const menuButton = $('menu-open');
 function toggleMenu(open) {
@@ -51,7 +52,7 @@ window.addEventListener('keydown', (event) => {
   menuButton.focus();
 });
 window.addEventListener('keydown', (event) => {
-  if (event.key !== 'Escape' || current === 'work' || event.defaultPrevented) return;
+  if (event.key !== 'Escape' || current === 'work' || event.defaultPrevented || document.querySelector('dialog[open]')) return;
   event.preventDefault();
   showPage();
 });

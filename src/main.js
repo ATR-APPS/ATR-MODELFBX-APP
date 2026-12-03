@@ -540,7 +540,6 @@ async function updateVoxels() {
 
 function showLoadedLayout() {
   $('empty').hidden = true;
-  ui.pick.hidden = false;
   $('viewer-tools').hidden = false;
   $('left-panel').hidden = false;
   $('right-panel').hidden = false;
@@ -646,7 +645,7 @@ async function load(list, { native = null, saved = null } = {}) {
 
     state.input = await loadInput(files, { dracoPath: DRACO_PATH, onStatus: setStatus });
     ui.fileName.textContent = (blockbench?.name || state.input.mainName).split('/').pop();
-    ui.pick.title = ui.fileName.textContent;
+    ui.fileName.title = ui.fileName.textContent;
 
     state.result = await buildExport(state.input, { imageTools, onStatus: setStatus });
     state.reduction = null;
@@ -769,7 +768,7 @@ async function downloadModel(result) {
   if (state.format === 'bbmodel') {
     setStatus('status.creatingZip');
     const { id, entries } = await buildServerPack([{ name: result.baseName, native: state.native }], getLanguage());
-    download(await buildZip(entries, id), `${id}_minecraft.zip`);
+    download(await buildZip(entries, id), `${id}.zip`);
     return;
   }
   const textures = await processTextures(result);
@@ -970,16 +969,11 @@ $('start-file').onclick = () => ui.fileInput.click();
 $('start-create').onclick = partsBuilder.open;
 $('start-library').onclick = library.open;
 $('menu-file').onclick = () => ui.fileInput.click();
-for (const note of document.querySelectorAll('.start-note')) note.hidden = LOCAL_APP;
 ui.downloadMain.onclick = () => run(downloadAll);
 ui.downloadModel.onclick = () => run(downloadModel);
 ui.downloadTextures.onclick = () => run(downloadTextures);
 
-// From the other pages, the open file leads back to it
-ui.pick.onclick = () => {
-  if (isPage('work')) ui.fileInput.click();
-  else showPage();
-};
+ui.pick.onclick = () => ui.fileInput.click();
 ui.fileInput.onchange = () => {
   if (ui.fileInput.files.length) acceptFiles(ui.fileInput.files);
   ui.fileInput.value = '';
