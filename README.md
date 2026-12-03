@@ -11,7 +11,7 @@ Convert 3D models to **FBX**, **OBJ**, **GLB** or a Minecraft-style **Blockbench
 - **Blockbench (.bbmodel):** turns the model into Minecraft-style cubes. It keeps only the outer shell, merges cubes greedily and paints a pixel-art texture (1 texel = 1 Blockbench unit) sampled from the original textures. Resolution and texture pixels per cube are adjustable.
 - **Textures:** extracts the original image files, with optional optimization (power-of-two sizes with a maximum, or an exact size, plus high-quality compression).
 - **Model:** removes duplicate vertices and reduces polygons while preserving UVs and materials.
-- **Image to 3D by parts (local only):** Claude builds a clean model from images or a description, with style presets (low-poly, soft cartoon, sci-fi, urban realism) and a triangle and texture budget. It needs the app running with `npm run dev` and [Claude Code](https://claude.com/claude-code) installed and signed in on the same computer. The images and text you enter are sent to Claude.
+- **Image to 3D by parts (local only):** Claude builds a clean model from images or a description, with style presets (low-poly, soft cartoon, sci-fi, urban realism) and a triangle and texture budget. The Minecraft preset designs items, blocks and mobs with cubes, bones and pixel art, and downloads them as `.bbmodel`. It needs the app running with `npm run dev` and [Claude Code](https://claude.com/claude-code) installed and signed in on the same computer. The images and text you enter are sent to Claude.
 
 ## Development
 

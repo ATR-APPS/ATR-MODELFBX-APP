@@ -64,7 +64,7 @@ const ui = {
 const viewer = new Viewer($('viewer'));
 const sizeDropdown = createDropdown($('size-sel'));
 const partsBuilder = createPartsBuilder({
-  onModelGenerated: (file) => load([file]),
+  onModelGenerated: (file, native) => load([file], native),
 });
 $('photo3d-open').hidden = !PHOTO3D_ENABLED;
 const photo3d = PHOTO3D_ENABLED ? createPhotoTo3D({
@@ -86,6 +86,8 @@ const state = {
   voxelCleanup: true,
   voxelModel: null,
   voxelGroup: null,
+  // Model designed with cubes: { json, cubes }. Its .bbmodel is downloaded as is, without voxelizing
+  native: null,
   mode: 'orbit',
   fillScope: 'part',
   fillTolerance: 48,
@@ -169,6 +171,10 @@ function renderViewerInfo() {
   if (!result) return;
   if (state.mode === 'remove' && state.hoveredMeshName) {
     ui.viewerInfo.textContent = state.hoveredMeshName;
+    return;
+  }
+  if (state.format === 'bbmodel' && state.native) {
+    ui.viewerInfo.textContent = t('viewer.cubes', { count: formatInt(state.native.cubes) });
     return;
   }
   if (state.format === 'bbmodel' && state.mode === 'orbit') {
@@ -451,7 +457,7 @@ async function updateReduction() {
 function refreshPreview() {
   const { result } = state;
   if (!result) return;
-  if (state.format === 'bbmodel' && state.mode === 'orbit') viewer.setPreview(state.voxelGroup);
+  if (state.format === 'bbmodel' && state.mode === 'orbit' && !state.native) viewer.setPreview(state.voxelGroup);
   else if (state.reduced) viewer.setPreview(meshesToGroup(state.reduced, result.threeMaterials, result.factor));
   else if (state.removedParts.size > 0) viewer.setPreview(meshesToGroup(getActiveMeshes(), result.threeMaterials, result.factor));
   else viewer.setPreview(null);
@@ -466,7 +472,7 @@ function clearVoxels() {
 
 async function updateVoxels() {
   const { result } = state;
-  if (!result || state.format !== 'bbmodel') return;
+  if (!result || state.format !== 'bbmodel' || state.native) return;
   const job = ++voxelJob;
   $('voxel-result').textContent = t('model.calculating');
   await new Promise((resolve) => setTimeout(resolve, 20));
@@ -527,7 +533,10 @@ function setMode(mode) {
   renderViewerInfo();
 }
 
-async function load(list) {
+async function load(list, native = null) {
+  state.native = native;
+  if (native) state.format = 'bbmodel';
+  renderFormat();
   showLoadedLayout();
   ui.fileName.textContent = '…';
   viewer.resize();
@@ -624,6 +633,10 @@ async function run(task) {
 }
 
 async function downloadAll(result) {
+  if (state.format === 'bbmodel' && state.native) {
+    download(state.native.json, `${result.baseName}.bbmodel`, 'application/json');
+    return;
+  }
   if (state.format === 'bbmodel') {
     if (!state.voxelModel) await updateVoxels();
     if (!state.voxelModel) return;
@@ -678,7 +691,9 @@ function renderFormat() {
   ui.downloadMain.textContent = t(main);
   ui.downloadModel.textContent = model ? t(model) : '';
   ui.downloadModel.hidden = !model;
-  $('voxel-opts').hidden = state.format !== 'bbmodel';
+  $('voxel-opts').hidden = state.format !== 'bbmodel' || Boolean(state.native);
+  $('native-info').hidden = state.format !== 'bbmodel' || !state.native;
+  if (state.native) $('native-info').innerHTML = t('voxel.native', { count: formatInt(state.native.cubes) });
 }
 
 function renderLanguage() {
@@ -813,7 +828,7 @@ for (const button of $('out-fmt').querySelectorAll('button')) {
   button.onclick = () => {
     state.format = button.dataset.f;
     renderFormat();
-    if (state.format === 'bbmodel' && !state.voxelModel) updateVoxels();
+    if (state.format === 'bbmodel' && !state.voxelModel && !state.native) updateVoxels();
     else refreshPreview();
     renderViewerInfo();
   };

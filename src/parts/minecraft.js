@@ -1,0 +1,472 @@
+import * as THREE from 'three';
+import { paintFace, readArt, readPixelMaterial, textSeed } from './pixel-art.js';
+
+// Minecraft models: cubes in bones, measured in pixels (16 = one block), with one pixel-art texture.
+// The model is designed facing +Z; the .bbmodel is turned half a circle because Minecraft's front is north (-Z).
+
+const MAX_CUBES = 500;
+const MAX_TEXTURE = 2048;
+const KINDS = ['item', 'block', 'entity'];
+// Java item and block models live in a 3x3x3 block space
+const JAVA_MIN = [-24, -16, -24];
+const JAVA_MAX = [24, 32, 24];
+const NUDGE = 0.02;
+
+// corner: top-left of the face seen from outside; right and down: its axes
+const SIDES = {
+  front: { axis: 2, sign: 1, right: [0, 1], down: [1, -1], java: 'north' },
+  back: { axis: 2, sign: -1, right: [0, -1], down: [1, -1], java: 'south' },
+  right: { axis: 0, sign: 1, right: [2, -1], down: [1, -1], java: 'west' },
+  left: { axis: 0, sign: -1, right: [2, 1], down: [1, -1], java: 'east' },
+  top: { axis: 1, sign: 1, right: [0, 1], down: [2, 1], java: 'up' },
+  bottom: { axis: 1, sign: -1, right: [0, 1], down: [2, -1], java: 'down' },
+};
+const SIDE_NAMES = Object.keys(SIDES);
+const OPPOSITE = { front: 'back', back: 'front', left: 'right', right: 'left', top: 'bottom', bottom: 'top' };
+
+const round = (x) => Math.round(x * 1000) / 1000 || 0;
+const triple = (value, fallback) => (Array.isArray(value) && value.length >= 3 && value.slice(0, 3).every(Number.isFinite) ? value.slice(0, 3) : fallback);
+const swapSide = (name) => {
+  const swapped = name.replace(/left|right/i, (word) => ({ left: 'right', right: 'left', Left: 'Right', Right: 'Left' })[word] || word);
+  return swapped === name ? `${name}_2` : swapped;
+};
+const mirrorPoint = ([x, y, z]) => [-x, y, z];
+const mirrorTurn = ([x, y, z]) => [x, -y, -z];
+
+export const isMinecraft = (spec) => Array.isArray(spec?.cubes);
+
+function readBones(spec, java, problems) {
+  const bones = new Map();
+  for (const raw of Array.isArray(spec.bones) ? spec.bones.slice(0, 200) : []) {
+    if (!raw?.name || bones.has(String(raw.name))) continue;
+    let rotation = triple(raw.rotation, [0, 0, 0]);
+    if (java && rotation.some(Boolean)) {
+      problems.push(`bone ${raw.name}: items and blocks cannot have rotated bones, rotate the cubes instead`);
+      rotation = [0, 0, 0];
+    }
+    bones.set(String(raw.name), { name: String(raw.name), parent: raw.parent ? String(raw.parent) : null, pivot: triple(raw.pivot, [0, 0, 0]), rotation, mirrorAs: raw.mirrorAs ? String(raw.mirrorAs) : null });
+  }
+  for (const bone of bones.values()) {
+    // Unknown parents and loops become root bones
+    const seen = new Set([bone.name]);
+    for (let parent = bone.parent; parent; parent = bones.get(parent).parent) {
+      if (!bones.has(parent) || seen.has(parent)) {
+        bone.parent = null;
+        break;
+      }
+      seen.add(parent);
+    }
+  }
+  return bones;
+}
+
+// Java models only turn around one axis, in steps of 22.5 degrees up to 45
+function javaRotation(rotation, name, problems) {
+  const axis = rotation.map(Math.abs).indexOf(Math.max(...rotation.map(Math.abs)));
+  const snapped = [0, 0, 0];
+  snapped[axis] = Math.min(45, Math.max(-45, Math.round(rotation[axis] / 22.5) * 22.5)) || 0;
+  if (snapped.some((angle, i) => Math.abs(angle - rotation[i]) > 0.1)) {
+    problems.push(`cube ${name}: rotation [${rotation}] became [${snapped}]; items and blocks only allow one axis with -45, -22.5, 22.5 or 45`);
+  }
+  return snapped;
+}
+
+function readCubes(spec, bones, java, problems) {
+  const cubes = [];
+  spec.cubes.slice(0, MAX_CUBES).forEach((raw, i) => {
+    const name = String(raw?.name || `cube_${i + 1}`);
+    const a = triple(raw?.from, null);
+    const b = triple(raw?.to, null);
+    if (!a || !b) {
+      problems.push(`cube ${name}: "from" and "to" need 3 numbers`);
+      return;
+    }
+    const from = a.map((v, k) => round(Math.min(v, b[k])));
+    const to = a.map((v, k) => round(Math.max(v, b[k])));
+    if (from.filter((v, k) => v === to[k]).length > 1) {
+      problems.push(`cube ${name}: it has no size`);
+      return;
+    }
+    if (raw.bone && !bones.has(String(raw.bone))) problems.push(`cube ${name}: unknown bone "${raw.bone}"`);
+    const rotation = triple(raw.rotation, [0, 0, 0]);
+    const cube = {
+      name,
+      raw,
+      from,
+      to,
+      bone: bones.has(String(raw.bone)) ? String(raw.bone) : null,
+      rotation: java ? javaRotation(rotation, name, problems) : rotation,
+      origin: triple(raw.origin, from.map((v, k) => (v + to[k]) / 2)),
+      mirrored: false,
+      seed: textSeed(name),
+    };
+    cubes.push(cube);
+    if (raw.mirror) cubes.push(mirrorCube(cube, cube.bone));
+  });
+  return cubes;
+}
+
+function mirrorCube(cube, bone) {
+  return {
+    ...cube,
+    name: swapSide(cube.name),
+    bone,
+    from: [round(-cube.to[0]), cube.from[1], cube.from[2]],
+    to: [round(-cube.from[0]), cube.to[1], cube.to[2]],
+    rotation: mirrorTurn(cube.rotation),
+    origin: mirrorPoint(cube.origin),
+    mirrored: !cube.mirrored,
+  };
+}
+
+// "mirrorAs" copies a whole limb, with its child bones and cubes, to the other side
+function mirrorBones(bones, cubes) {
+  for (const bone of [...bones.values()].filter((item) => item.mirrorAs)) {
+    const names = new Map([[bone.name, bone.mirrorAs]]);
+    for (let added = true; added;) {
+      added = false;
+      for (const child of bones.values()) {
+        if (!names.has(child.name) && names.has(child.parent)) {
+          names.set(child.name, swapSide(child.name));
+          added = true;
+        }
+      }
+    }
+    if ([...names.values()].some((name) => bones.has(name))) continue;
+    for (const [name, copy] of names) {
+      const source = bones.get(name);
+      bones.set(copy, { name: copy, parent: names.get(source.parent) ?? source.parent, pivot: mirrorPoint(source.pivot), rotation: mirrorTurn(source.rotation), mirrorAs: null });
+    }
+    cubes.push(...cubes.filter((cube) => names.has(cube.bone)).map((cube) => mirrorCube(cube, names.get(cube.bone))));
+  }
+}
+
+function fitJava(cubes, bones, problems) {
+  const box = new THREE.Box3();
+  for (const cube of cubes) box.expandByPoint(new THREE.Vector3(...cube.from)).expandByPoint(new THREE.Vector3(...cube.to));
+  const min = box.min.toArray();
+  const max = box.max.toArray();
+  let scale = 1;
+  for (let k = 0; k < 3; k++) {
+    if (max[k] > JAVA_MAX[k]) scale = Math.min(scale, JAVA_MAX[k] / max[k]);
+    if (min[k] < JAVA_MIN[k]) scale = Math.min(scale, JAVA_MIN[k] / min[k]);
+  }
+  if (scale >= 1) return 1;
+  problems.push(`The model is too big for an item or block and was scaled to ${Math.round(scale * 100)}%: keep x and z between -24 and 24, and y between -16 and 32`);
+  for (const item of [...cubes, ...bones.values()]) {
+    for (const key of ['from', 'to', 'origin', 'pivot']) if (item[key]) item[key] = item[key].map((v) => v * scale);
+  }
+  return scale;
+}
+
+// Two faces on the same plane flicker in the game: the smaller cube is pushed out a little
+function separateFaces(cubes) {
+  const still = cubes.filter((cube) => !cube.rotation.some(Boolean));
+  const area = (cube) => {
+    const [x, y, z] = cube.to.map((v, k) => v - cube.from[k]);
+    return x * y + y * z + x * z;
+  };
+  const sorted = [...still].sort((a, b) => area(b) - area(a));
+  sorted.forEach((cube, i) => {
+    for (const { axis, sign } of Object.values(SIDES)) {
+      if (cube.from[axis] === cube.to[axis]) continue;
+      const key = sign > 0 ? 'to' : 'from';
+      for (const other of sorted.slice(0, i)) {
+        if (other.bone !== cube.bone || Math.abs(other[key][axis] - cube[key][axis]) > 0.004) continue;
+        const overlaps = [0, 1, 2].every((k) => k === axis || (cube.from[k] < other.to[k] - 0.01 && cube.to[k] > other.from[k] + 0.01));
+        if (overlaps) cube[key] = cube[key].map((v, k) => (k === axis ? round(v + sign * NUDGE) : v));
+      }
+    }
+  });
+}
+
+// Faces buried in another cube of the same bone are never seen, even when the bone moves
+function isHidden(cube, { axis, sign }, cubes, opaque) {
+  if (cube.rotation.some(Boolean)) return false;
+  const plane = sign > 0 ? cube.to[axis] : cube.from[axis];
+  return cubes.some((other) => other !== cube && other.bone === cube.bone && !other.rotation.some(Boolean) && opaque(other)
+    && (sign > 0 ? other.from[axis] <= plane && other.to[axis] > plane : other.to[axis] >= plane && other.from[axis] < plane)
+    && [0, 1, 2].every((k) => k === axis || (other.from[k] <= cube.from[k] && other.to[k] >= cube.to[k])));
+}
+
+// Shelf packing in the smallest power-of-two texture
+function packRects(rects) {
+  const sorted = [...rects].sort((a, b) => b.h - a.h || b.w - a.w);
+  for (let size = 16; size <= MAX_TEXTURE; size *= 2) {
+    let x = 0;
+    let y = 0;
+    let shelf = 0;
+    const fits = sorted.every((rect) => {
+      if (x + rect.w > size) {
+        x = 0;
+        y += shelf;
+        shelf = 0;
+      }
+      if (rect.w > size || y + rect.h > size) return false;
+      Object.assign(rect, { x, y });
+      x += rect.w;
+      shelf = Math.max(shelf, rect.h);
+      return true;
+    });
+    if (fits) return size;
+  }
+  throw new Error('The texture is too big: use fewer pixels or a smaller model');
+}
+
+function boneMatrices(bones) {
+  const matrices = new Map();
+  const matrixOf = (name) => {
+    if (!name) return new THREE.Matrix4();
+    if (!matrices.has(name)) {
+      const { parent, pivot, rotation } = bones.get(name);
+      matrices.set(name, matrixOf(parent).clone().multiply(turnAround(pivot, rotation)));
+    }
+    return matrices.get(name);
+  };
+  return matrixOf;
+}
+
+// Blockbench turns around X first, then Y, then Z
+function turnAround(pivot, rotation) {
+  const [x, y, z] = rotation.map(THREE.MathUtils.degToRad);
+  return new THREE.Matrix4().makeTranslation(...pivot)
+    .multiply(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(x, y, z, 'ZYX')))
+    .multiply(new THREE.Matrix4().makeTranslation(...pivot.map((v) => -v)));
+}
+
+// options: { kind: 'auto' | 'item' | 'block' | 'entity', cubes: limit, pixels: 16 | 32 | 64 }
+export function buildMinecraft(spec, options) {
+  const problems = [];
+  const kind = KINDS.includes(options.kind) ? options.kind : KINDS.includes(spec.kind) ? spec.kind : 'item';
+  const java = kind !== 'entity';
+  const bones = readBones(spec, java, problems);
+  const cubes = readCubes(spec, bones, java, problems);
+  mirrorBones(bones, cubes);
+  if (!cubes.length) throw new Error(problems[0] || 'Empty model');
+  if (cubes.length > options.cubes) problems.push(`The model has ${cubes.length} cubes (copies included) but the limit is ${options.cubes}`);
+  const scale = java ? fitJava(cubes, bones, problems) : 1;
+  separateFaces(cubes);
+
+  const density = options.pixels / 16;
+  const materials = new Map((Array.isArray(spec.materials) ? spec.materials : []).map((raw) => [raw?.name, readPixelMaterial(raw)]));
+  const fallback = readPixelMaterial({});
+  const materialOf = (cube, side) => {
+    const name = cube.raw.faces?.[side] ?? cube.raw.material;
+    if (!materials.has(name)) {
+      problems.push(`cube ${cube.name}: unknown material "${name}"`);
+      materials.set(name, fallback);
+    }
+    return materials.get(name);
+  };
+  const hasHoles = (cube) => SIDE_NAMES.some((side) => {
+    const material = materialOf(cube, side);
+    return material.holes || material.finish === 'clear' || readArt(cube.raw.art?.[side], spec)?.rows.some((row) => row.includes('_'));
+  });
+  const solid = new Map(cubes.map((cube) => [cube, !hasHoles(cube)]));
+
+  // Mirrored cubes reuse the drawing of the original one
+  const rects = new Map();
+  const faces = [];
+  for (const cube of cubes) {
+    for (const [side, info] of Object.entries(SIDES)) {
+      const { axis } = info;
+      const [w, h] = [info.right[0], info.down[0]].map((k) => cube.to[k] - cube.from[k]);
+      if (w <= 0 || h <= 0 || isHidden(cube, info, cubes, (other) => solid.get(other))) continue;
+      let drawn = cube.mirrored && axis === 0 ? OPPOSITE[side] : side;
+      // Both sides of a flat plane show the same drawing, so its holes match
+      const { art = {} } = cube.raw;
+      const behind = cube.from[axis] === cube.to[axis] && !art?.[drawn] && (art?.[OPPOSITE[drawn]] || ['back', 'left', 'bottom'].includes(drawn));
+      if (behind) drawn = OPPOSITE[drawn];
+      const pixels = [w, h].map((v) => Math.max(1, Math.round((v / scale) * density - 0.1)));
+      const key = `${spec.cubes.indexOf(cube.raw)}|${drawn}`;
+      if (!rects.has(key)) {
+        rects.set(key, { w: pixels[0], h: pixels[1], side: drawn, material: materialOf(cube, drawn), seed: cube.seed + SIDE_NAMES.indexOf(drawn) * 7, art: readArt(cube.raw.art?.[drawn], spec) });
+      }
+      faces.push({ cube, side, rect: rects.get(key), flipU: cube.mirrored !== Boolean(behind && axis !== 1), flipV: Boolean(behind && axis === 1) });
+    }
+  }
+  if (!faces.length) throw new Error('Empty model');
+
+  const size = packRects(rects.values());
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const context = canvas.getContext('2d');
+  const image = context.createImageData(size, size);
+  for (const rect of rects.values()) paintFace(image.data, size, rect, rect.material, { ...rect, density });
+  context.putImageData(image, 0, 0);
+
+  const group = buildGroup(String(spec.name || '').replace(/[^\w-]+/g, '_').slice(0, 60) || 'minecraft_model', faces, bones, canvas);
+  const triangles = faces.length * 2;
+  return { group, triangles, cubes: cubes.length, problems: [...new Set(problems)], bbmodel: writeModel({ name: group.name, kind, java, bones, cubes, faces, canvas }) };
+}
+
+function buildGroup(name, faces, bones, canvas) {
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.flipY = false;
+  map.magFilter = map.minFilter = THREE.NearestFilter;
+  map.generateMipmaps = false;
+
+  const matrixOf = boneMatrices(bones);
+  const buffers = new Map();
+  for (const { cube, side, rect, flipU, flipV } of faces) {
+    const { finish } = rect.material;
+    if (!buffers.has(finish)) buffers.set(finish, { position: [], normal: [], uv: [], index: [] });
+    const out = buffers.get(finish);
+    const matrix = matrixOf(cube.bone).clone().multiply(turnAround(cube.origin, cube.rotation));
+    const { axis, sign, right, down } = SIDES[side];
+    const normal = new THREE.Vector3().setComponent(axis, sign).transformDirection(matrix);
+    const base = out.position.length / 3;
+    for (const [u, v] of [[0, 0], [1, 0], [1, 1], [0, 1]]) {
+      const p = new THREE.Vector3().setComponent(axis, sign > 0 ? cube.to[axis] : cube.from[axis]);
+      for (const [[k, direction], t] of [[right, u], [down, v]]) p.setComponent(k, (direction > 0 ? t : 1 - t) ? cube.to[k] : cube.from[k]);
+      out.position.push(...p.applyMatrix4(matrix).multiplyScalar(1 / 16).toArray());
+      out.normal.push(...normal.toArray());
+      out.uv.push((rect.x + (flipU ? 1 - u : u) * rect.w) / canvas.width, (rect.y + (flipV ? 1 - v : v) * rect.h) / canvas.width);
+    }
+    out.index.push(base, base + 2, base + 1, base, base + 3, base + 2);
+  }
+
+  const group = new THREE.Group();
+  group.name = name;
+  for (const [finish, data] of buffers) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(data.position, 3));
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(data.normal, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(data.uv, 2));
+    geometry.setIndex(data.index);
+    const material = new THREE.MeshStandardMaterial({ map, roughness: 1, metalness: 0, name: `${name}_${finish}` });
+    if (finish === 'clear') material.transparent = true;
+    else material.alphaTest = 0.5;
+    if (finish === 'glow') {
+      material.emissive.set('#ffffff');
+      material.emissiveMap = map;
+    }
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = buffers.size > 1 ? material.name : name;
+    group.add(mesh);
+  }
+  return group;
+}
+
+// ---- Blockbench file ----
+
+function displaySettings(cubes, kind) {
+  const box = new THREE.Box3();
+  for (const cube of cubes) box.expandByPoint(new THREE.Vector3(...cube.from)).expandByPoint(new THREE.Vector3(...cube.to));
+  const size = box.getSize(new THREE.Vector3());
+  const largest = Math.max(size.x, size.y, size.z, 1);
+  // Same turn as the file, measured from the middle of the block
+  const center = box.getCenter(new THREE.Vector3()).multiply(new THREE.Vector3(-1, 1, -1)).sub(new THREE.Vector3(0, 8, 0));
+  const slot = (rotation, scale, lift = 0) => {
+    const [x, y, z] = rotation.map(THREE.MathUtils.degToRad);
+    const move = center.clone().multiplyScalar(-scale).applyEuler(new THREE.Euler(x, y, z, 'XYZ'));
+    return { rotation, translation: [move.x, move.y + lift, move.z].map((v) => Math.round(Math.min(80, Math.max(-80, v)) * 100) / 100), scale: new Array(3).fill(Math.round(Math.min(4, scale) * 1000) / 1000) };
+  };
+  const hand = (kind === 'block' ? 6 : 12) / largest;
+  return {
+    gui: slot([30, 225, 0], 10.5 / largest),
+    ground: slot([0, 0, 0], 5 / largest, 2),
+    fixed: slot([0, 180, 0], 14 / largest),
+    thirdperson_righthand: slot([kind === 'block' ? 75 : 0, kind === 'block' ? 45 : 0, 0], hand, 2.5),
+    thirdperson_lefthand: slot([kind === 'block' ? 75 : 0, kind === 'block' ? 45 : 0, 0], hand, 2.5),
+    firstperson_righthand: slot([0, kind === 'block' ? 45 : 0, 0], hand, 2),
+    firstperson_lefthand: slot([0, kind === 'block' ? 225 : 0, 0], hand, 2),
+  };
+}
+
+function writeModel({ name, kind, java, bones, cubes, faces, canvas }) {
+  const shift = java ? 8 : 0;
+  const point = ([x, y, z]) => [round(shift - x), round(y), round(shift - z)];
+  const turn = ([x, y, z]) => [round(-x), round(y), round(-z)];
+  const glowing = new Set(faces.filter(({ rect }) => rect.material.finish === 'glow').map(({ cube }) => cube));
+
+  const elements = new Map(cubes.map((cube) => {
+    const [x1, y1, z1] = point(cube.from);
+    const [x2, y2, z2] = point(cube.to);
+    return [cube, {
+      name: cube.name,
+      box_uv: false,
+      rescale: false,
+      locked: false,
+      light_emission: glowing.has(cube) ? 15 : 0,
+      render_order: 'default',
+      allow_mirror_modeling: true,
+      from: [x2, y1, z2],
+      to: [x1, y2, z1],
+      autouv: 0,
+      color: cube.seed % 8,
+      rotation: turn(cube.rotation),
+      origin: point(cube.origin),
+      faces: Object.fromEntries(Object.values(SIDES).map((side) => [side.java, { uv: [0, 0, 0, 0], texture: null }])),
+      type: 'cube',
+      uuid: crypto.randomUUID(),
+    }];
+  }));
+  for (const { cube, side, rect, flipU, flipV } of faces) {
+    let [u1, v1, u2, v2] = [rect.x, rect.y, rect.x + rect.w, rect.y + rect.h];
+    if (flipU) [u1, u2] = [u2, u1];
+    if (flipV) [v1, v2] = [v2, v1];
+    // Seen from above, the half turn also turns the drawing
+    if (side === 'top' || side === 'bottom') [u1, v1, u2, v2] = [u2, v2, u1, v1];
+    elements.get(cube).faces[SIDES[side].java] = { uv: [u1, v1, u2, v2], texture: 0 };
+  }
+
+  const childrenOf = (parent) => [
+    ...cubes.filter((cube) => cube.bone === parent).map((cube) => elements.get(cube).uuid),
+    ...[...bones.values()].filter((bone) => bone.parent === parent).map((bone) => ({
+      name: bone.name,
+      origin: point(bone.pivot),
+      rotation: turn(bone.rotation),
+      color: 0,
+      uuid: crypto.randomUUID(),
+      export: true,
+      mirror_uv: false,
+      isOpen: true,
+      locked: false,
+      visibility: true,
+      autouv: 0,
+      children: childrenOf(bone.name),
+    })).filter((bone) => bone.children.length),
+  ];
+
+  const size = canvas.width;
+  return JSON.stringify({
+    meta: { format_version: '4.5', model_format: java ? 'java_block' : 'free', box_uv: false },
+    name,
+    model_identifier: '',
+    ...(java ? { parent: '', ambientocclusion: true, front_gui_light: false } : { visible_box: [4, 4, 1] }),
+    variable_placeholders: '',
+    variable_placeholder_buttons: [],
+    timeline_setups: [],
+    unhandled_root_fields: {},
+    resolution: { width: size, height: size },
+    elements: [...elements.values()],
+    outliner: childrenOf(null),
+    textures: [{
+      path: '',
+      name: `${name.toLowerCase()}.png`,
+      folder: java ? kind : '',
+      namespace: '',
+      id: '0',
+      width: size,
+      height: size,
+      uv_width: size,
+      uv_height: size,
+      particle: java,
+      layers_enabled: false,
+      render_mode: 'default',
+      render_sides: 'auto',
+      frame_time: 1,
+      frame_order_type: 'loop',
+      frame_order: '',
+      frame_interpolate: false,
+      visible: true,
+      internal: true,
+      saved: false,
+      uuid: crypto.randomUUID(),
+      source: canvas.toDataURL('image/png'),
+    }],
+    ...(java ? { display: displaySettings(cubes, kind) } : {}),
+  });
+}

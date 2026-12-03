@@ -244,6 +244,7 @@
             </label>
             <p id="voxel-result" class="result"></p>
           </div>
+          <p id="native-info" class="result" hidden></p>
           <div class="actions">
             <button id="dl-zip" class="btn primary"></button>
             <div class="actions-row">
@@ -290,20 +291,32 @@
             <span class="pb-style-title" data-i18n="parts.style"></span>
             <div class="pb-styles" role="radiogroup" data-i18n-label="parts.style" data-option="style"></div>
             <p id="pb-style-hint" class="pb-help"></p>
-            <div class="row">
+            <div class="row" data-for="minecraft">
+              <span data-i18n="parts.kind"></span>
+              <div class="seg four p3d-seg" role="radiogroup" data-i18n-label="parts.kind" data-option="kind"></div>
+            </div>
+            <div class="row" data-for="minecraft">
+              <span data-i18n="parts.cubes"></span>
+              <div class="seg four p3d-seg" role="radiogroup" data-i18n-label="parts.cubes" data-option="cubes"></div>
+            </div>
+            <div class="row" data-for="minecraft">
+              <span data-i18n="parts.pixels"></span>
+              <div class="seg three p3d-seg" role="radiogroup" data-i18n-label="parts.pixels" data-option="pixels"></div>
+            </div>
+            <div class="row" data-for="mesh">
               <label for="pb-triangles" data-i18n="parts.triangles"></label>
               <input id="pb-triangles" class="num pb-num" type="number" step="100">
             </div>
-            <div class="seg four" role="radiogroup" data-i18n-label="parts.triangles" data-option="triangles"></div>
-            <div class="row">
+            <div class="seg four" data-for="mesh" role="radiogroup" data-i18n-label="parts.triangles" data-option="triangles"></div>
+            <div class="row" data-for="mesh">
               <span data-i18n="parts.textureSize"></span>
               <div class="seg four p3d-seg" role="radiogroup" data-i18n-label="parts.textureSize" data-option="textureSize"></div>
             </div>
-            <div class="row">
+            <div class="row" data-for="mesh">
               <span data-i18n="parts.texture"></span>
               <div class="seg two p3d-seg" role="radiogroup" data-i18n-label="parts.texture" data-option="texture"></div>
             </div>
-            <div class="row">
+            <div class="row" data-for="mesh">
               <span data-i18n="parts.shading"></span>
               <div class="seg three p3d-seg" role="radiogroup" data-i18n-label="parts.shading" data-option="shading"></div>
             </div>

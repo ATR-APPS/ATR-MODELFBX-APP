@@ -4,6 +4,7 @@ import path from 'node:path';
 
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 const PROMPT = path.resolve(import.meta.dirname, 'src/parts/prompt.md');
+const MINECRAFT_PROMPT = path.resolve(import.meta.dirname, 'src/parts/prompt-minecraft.md');
 const MODELS = ['opus', 'sonnet'];
 const IMAGE = /^data:(image\/(?:jpeg|png|webp));base64,([a-z0-9+/=]+)$/i;
 const MAX_BODY = 40 * 1024 * 1024;
@@ -64,7 +65,7 @@ Differences with the references that come from this style are intended, not mist
 
 const textBlock = (text) => ({ type: 'text', text });
 
-function buildMessage({ images, notes, triangles, detailed, style, review, spec, render, problems }) {
+function buildMessage({ images, notes, triangles, detailed, style, kind, cubes, pixels, review, spec, render, problems }) {
   if (!Array.isArray(images) || images.length > MAX_IMAGES || (!images.length && !spec && !notes)) throw new Error('images');
   const content = [];
   images.forEach((image, i) => content.push(textBlock(`Reference image ${i + 1}:`), imageBlock(image)));
@@ -78,7 +79,10 @@ function buildMessage({ images, notes, triangles, detailed, style, review, spec,
     }
     if (Array.isArray(problems) && problems.length) content.push(textBlock(`The program reported these errors, fix them:\n${problems.slice(0, 30).join('\n')}`));
   }
-  content.push(textBlock(`The final mesh will have about ${Math.round(Number(triangles)) || 5000} triangles. Detailed textures: ${detailed ? 'on (use patterns and grain where the material has them)' : 'off (plain colors, patterns only for real color designs such as stripes)'}.`));
+  if (style === 'minecraft') {
+    const kinds = { item: 'It is an "item".', block: 'It is a "block".', entity: 'It is an "entity".' };
+    content.push(textBlock(`${Object.hasOwn(kinds, kind) ? kinds[kind] : 'Choose the "kind" that fits the object.'} Use at most ${Math.round(Number(cubes)) || 60} cubes, copies included, and only as many as the design needs. Texture resolution: ${Number(pixels) || 16}x (${(Number(pixels) || 16) / 16} texture pixels per unit).`));
+  } else content.push(textBlock(`The final mesh will have about ${Math.round(Number(triangles)) || 5000} triangles. Detailed textures: ${detailed ? 'on (use patterns and grain where the material has them)' : 'off (plain colors, patterns only for real color designs such as stripes)'}.`));
   if (Object.hasOwn(STYLES, style)) content.push(textBlock(STYLES[style]));
   if (notes) content.push(textBlock(`${spec && !review ? 'Change requested by the user' : 'Instructions from the user'}:\n${String(notes).slice(0, 4000)}`));
   if (!spec) content.push(textBlock(`${images.length ? '' : 'There are no reference images: design the object yourself from the instructions, with real-life proportions and construction. '}Build the model. Reply with the JSON only.`));
@@ -98,10 +102,10 @@ function cleanEnv() {
 }
 
 // Runs the Claude Code installed on this computer with no tools: it only looks at the images and writes JSON
-function runClaude({ model, message, send }) {
+function runClaude({ model, prompt, message, send }) {
   const child = spawn('claude', [
     '-p', '--safe-mode', '--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence',
-    '--system-prompt-file', PROMPT, '--model', model, '--effort', 'high',
+    '--system-prompt-file', prompt, '--model', model, '--effort', 'high',
     '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
   ], { cwd: os.tmpdir(), env: cleanEnv(), windowsHide: true });
 
@@ -127,7 +131,7 @@ function runClaude({ model, message, send }) {
       if (type === 'message_start') written = '';
       if (type !== 'content_block_delta' || delta.type !== 'text_delta') return;
       written += delta.text;
-      const count = written.split('"shape"').length - 1;
+      const count = written.split(/"shape"|"from"/).length - 1;
       if (count !== parts) send({ type: 'progress', parts: (parts = count) });
     } else if (event.type === 'result') {
       if (event.is_error || event.subtype !== 'success') finish({ type: 'error', code: 'claude', message: String(event.result || event.subtype).slice(0, 400) });
@@ -187,10 +191,12 @@ export function partsBuilder() {
         const release = () => { if (active === job) active = null; };
         let model;
         let message;
+        let prompt;
         try {
           const body = await readJson(req);
           if (!MODELS.includes(body.model)) throw new Error('model');
           model = body.model;
+          prompt = body.style === 'minecraft' ? MINECRAFT_PROMPT : PROMPT;
           message = buildMessage(body);
         } catch {
           release();
@@ -201,6 +207,7 @@ export function partsBuilder() {
         res.setHeader('Cache-Control', 'no-store');
         const child = runClaude({
           model,
+          prompt,
           message,
           send: (event) => {
             if (!res.writableEnded) res.write(`${JSON.stringify(event)}\n`);

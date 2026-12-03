@@ -1,6 +1,7 @@
 import { t } from '../i18n.js';
 import { $, formatInt } from '../utils.js';
 import { buildModel, disposeModel, exportModel, parseSpec } from '../parts/build.js';
+import { buildMinecraft, isMinecraft } from '../parts/minecraft.js';
 import { renderSheet } from '../parts/render.js';
 
 const SPEC_KEY = 'atr-parts-spec';
@@ -17,7 +18,10 @@ const LOCAL_APP = import.meta.env.DEV && ['localhost', '127.0.0.1', '[::1]'].inc
 const CHOICES = {
   triangles: ['2000', '5000', '15000', '40000'],
   textureSize: ['256', '512', '1024', '2048'],
-  style: ['image', 'lowpoly', 'cartoon', 'scifi', 'gta'],
+  style: ['image', 'lowpoly', 'cartoon', 'scifi', 'gta', 'minecraft'],
+  kind: ['auto', 'item', 'block', 'entity'],
+  cubes: ['30', '60', '120', '250'],
+  pixels: ['16', '32', '64'],
   texture: ['flat', 'detailed'],
   shading: ['auto', 'flat', 'smooth'],
   model: ['sonnet', 'opus'],
@@ -30,8 +34,9 @@ const STYLE_OPTIONS = {
   cartoon: { triangles: '12000', textureSize: '1024', texture: 'flat', shading: 'smooth' },
   scifi: { triangles: '10000', textureSize: '2048', texture: 'detailed', shading: 'auto' },
   gta: { triangles: '8000', textureSize: '2048', texture: 'detailed', shading: 'auto' },
+  minecraft: {},
 };
-const DEFAULTS = { triangles: '5000', textureSize: '1024', style: 'image', texture: 'flat', shading: 'auto', model: 'opus', reviews: '1' };
+const DEFAULTS = { triangles: '5000', textureSize: '1024', style: 'image', texture: 'flat', shading: 'auto', kind: 'auto', cubes: '60', pixels: '16', model: 'opus', reviews: '1' };
 
 function read(key) {
   try {
@@ -107,7 +112,7 @@ export function createPartsBuilder({ onModelGenerated }) {
 
   let images = [];
   let spec = read(SPEC_KEY);
-  if (!Array.isArray(spec?.parts) || !Array.isArray(spec?.materials)) spec = null;
+  if (!Array.isArray(spec?.cubes || spec?.parts) || !Array.isArray(spec?.materials)) spec = null;
   // References of the current model: its textures can contain pieces of them
   let photos = (spec && read(PHOTOS_KEY)) || [];
   let built = 0;
@@ -132,6 +137,7 @@ export function createPartsBuilder({ onModelGenerated }) {
         button.disabled = busy;
       }
     }
+    for (const row of modal.querySelectorAll('[data-for]')) row.hidden = (row.dataset.for === 'minecraft') !== (options.style === 'minecraft');
     if (document.activeElement !== trianglesInput) trianglesInput.value = options.triangles;
     styleHint.textContent = t(`parts.styleHint.${options.style}`);
     trianglesInput.disabled = notes.disabled = busy;
@@ -145,7 +151,8 @@ export function createPartsBuilder({ onModelGenerated }) {
     current.hidden = !spec;
     if (spec) {
       const name = String(spec.name || 'model');
-      current.textContent = built
+      if (isMinecraft(spec)) current.textContent = t('parts.currentCubes', { name, cubes: built || spec.cubes.length });
+      else current.textContent = built
         ? t('parts.currentBuilt', { name, parts: spec.parts.length, triangles: formatInt(built) })
         : t('parts.current', { name, parts: spec.parts.length });
     }
@@ -243,7 +250,9 @@ export function createPartsBuilder({ onModelGenerated }) {
   const paint = () => new Promise((resolve) => { setTimeout(resolve, 30); });
 
   function checkedBuild(candidate, pixels) {
-    const result = buildModel(candidate, { ...buildOptions(), photos: pixels });
+    const result = isMinecraft(candidate)
+      ? buildMinecraft(candidate, { kind: options.kind, cubes: Number(options.cubes), pixels: Number(options.pixels) })
+      : buildModel(candidate, { ...buildOptions(), photos: pixels });
     if (!result.triangles) throw new PartsError('answer');
     return result;
   }
@@ -278,11 +287,14 @@ export function createPartsBuilder({ onModelGenerated }) {
         // A change keeps the order of the first references, because the model points to them by number
         references = mode === 'new' ? added : [...new Set([...photos, ...added])].slice(0, MAX_IMAGES);
       }
-      const pixels = await Promise.all(references.map(toPixels));
+      let pixels = await Promise.all(references.map(toPixels));
       if (mode !== 'apply') {
         const request = {
           model: options.model,
           images: references,
+          kind: options.kind,
+          cubes: options.cubes,
+          pixels: options.pixels,
           triangles: options.triangles,
           detailed: options.texture === 'detailed',
           style: options.style,
@@ -302,8 +314,15 @@ export function createPartsBuilder({ onModelGenerated }) {
 
         if (mode === 'modify') {
           const before = checkedBuild(spec, pixels);
-          const extra = { spec, render: renderSheet(before.group), problems: before.problems };
+          const sheet = renderSheet(before.group);
           disposeModel(before.group);
+          let extra = { spec, render: sheet, problems: before.problems };
+          // Cubes and meshes are described differently: the other kind is built again, using the current model as reference
+          if (isMinecraft(spec) !== (options.style === 'minecraft')) {
+            references = [...references.slice(0, MAX_IMAGES - 1), sheet];
+            pixels = await Promise.all(references.map(toPixels));
+            extra = { images: references };
+          }
           await ask(extra, 'parts.stage.looking', 'parts.stage.writing');
         } else {
           await ask({}, 'parts.stage.looking', 'parts.stage.writing');
@@ -326,14 +345,14 @@ export function createPartsBuilder({ onModelGenerated }) {
 
       const file = await exportModel(result.group);
       spec = candidate;
-      built = result.triangles;
+      built = result.cubes || result.triangles;
       photos = references;
       save(SPEC_KEY, spec);
       save(PHOTOS_KEY, photos);
       if (mode === 'modify') notes.value = '';
       progress.textContent = warning;
       if (!warning) modal.hidden = true;
-      await onModelGenerated(file);
+      await onModelGenerated(file, result.bbmodel ? { json: result.bbmodel, cubes: result.cubes } : null);
     } catch (error) {
       if (controller.signal.aborted) progress.textContent = t('parts.cancelled');
       else {

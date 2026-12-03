@@ -27,7 +27,7 @@ function transformOf(item) {
 // Reads the JSON object inside Claude's answer
 export function parseSpec(text) {
   const spec = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
-  if (!Array.isArray(spec.parts) || !spec.parts.length || !Array.isArray(spec.materials)) throw new Error('Incomplete model');
+  if (!(spec.parts || spec.cubes)?.length || !Array.isArray(spec.materials)) throw new Error('Incomplete model');
   return spec;
 }
 

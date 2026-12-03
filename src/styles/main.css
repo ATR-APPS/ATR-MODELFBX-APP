@@ -589,7 +589,8 @@ label.row { cursor: pointer; }
 .pb-help, .pb-current { margin: 0; font-size: 12px; color: var(--muted); }
 .pb-current { color: var(--text); overflow-wrap: anywhere; }
 .pb-style-title { font-size: 14px; font-weight: 500; }
-.pb-styles { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; }
+.pb-styles { display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 8px; }
+#native-info { margin-bottom: 14px; }
 .pb-styles button {
   display: flex; flex-direction: column; padding: 0; overflow: hidden; cursor: pointer;
   border: 1px solid var(--border); border-radius: 9px; background: var(--bg); color: var(--muted);
