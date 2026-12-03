@@ -505,12 +505,29 @@ function displaySettings(cubes, kind) {
   const largest = Math.max(size.x, size.y, size.z, 1);
   // Same turn as the file, measured from the middle of the block
   const center = box.getCenter(new THREE.Vector3()).multiply(new THREE.Vector3(-1, 1, -1)).sub(new THREE.Vector3(0, 8, 0));
-  const slot = (rotation, scale, lift = 0) => {
+  // "anchor" is the point of the model that stays at "place"
+  const slot = (rotation, scale, lift = 0, anchor = center, place = [0, lift, 0]) => {
     const [x, y, z] = rotation.map(THREE.MathUtils.degToRad);
-    const move = center.clone().multiplyScalar(-scale).applyEuler(new THREE.Euler(x, y, z, 'XYZ'));
-    return { rotation, translation: [move.x, move.y + lift, move.z].map((v) => Math.round(Math.min(80, Math.max(-80, v)) * 100) / 100), scale: new Array(3).fill(Math.round(Math.min(4, scale) * 1000) / 1000) };
+    const move = anchor.clone().multiplyScalar(-scale).applyEuler(new THREE.Euler(x, y, z, 'XYZ'));
+    return { rotation, translation: move.toArray().map((v, k) => v + place[k]).map((v) => Math.round(Math.min(80, Math.max(-80, v)) * 100) / 100), scale: new Array(3).fill(Math.round(Math.min(4, scale) * 1000) / 1000) };
   };
   const hand = (kind === 'block' ? 6 : 12) / largest;
+  // Swords, tools and staffs: held by the handle and drawn in diagonal, with the measures of the game's own ones
+  const width = Math.max(size.x, size.z);
+  if (kind === 'item' && size.y > width * 1.8) {
+    const grip = center.clone().setY(box.min.y - 8 + size.y * 0.16);
+    const held = slot([0, -90, 10], Math.min(1.2, 23 / size.y), 0, grip, [0, -1.3, 1.4]);
+    const seen = slot([0, 0, 0], 12 / size.y, 2);
+    return {
+      gui: slot([0, 180, 45], (15.5 * Math.SQRT2) / (size.y + size.x)),
+      ground: slot([0, 0, 0], 11 / size.y, 3),
+      fixed: slot([0, 180, 45], (17 * Math.SQRT2) / (size.y + size.x)),
+      thirdperson_righthand: held,
+      thirdperson_lefthand: held,
+      firstperson_righthand: seen,
+      firstperson_lefthand: seen,
+    };
+  }
   return {
     gui: slot([30, 225, 0], 10.5 / largest),
     ground: slot([0, 0, 0], 5 / largest, 2),
@@ -587,7 +604,7 @@ function writeModel({ name, keepBones, display, kind, java, bones, cubes, faces,
     meta: { format_version: '4.5', model_format: java ? 'java_block' : 'free', box_uv: false },
     name,
     model_identifier: '',
-    ...(java ? { parent: '', ambientocclusion: true, front_gui_light: false } : { visible_box: [4, 4, 1] }),
+    ...(java ? { parent: '', ambientocclusion: true, front_gui_light: kind === 'item' } : { visible_box: [4, 4, 1] }),
     variable_placeholders: '',
     variable_placeholder_buttons: [],
     timeline_setups: [],

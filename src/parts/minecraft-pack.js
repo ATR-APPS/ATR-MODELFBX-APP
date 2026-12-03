@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { buildZip } from '../files.js';
 import { isVersion5, readTree } from './bbmodel.js';
 import { PARTICLES_FIELD } from './particles.js';
@@ -36,6 +37,7 @@ export function writeJavaModel(bbmodel, texture) {
   return {
     credit: 'ATR Model FBX',
     ambientocclusion: true,
+    ...(bbmodel.front_gui_light ? { gui_light: 'front' } : {}),
     textures: { 0: texture, particle: texture },
     elements: bbmodel.elements.filter((cube) => cube.faces && cube.visibility !== false).map((cube) => {
       const axis = (cube.rotation || []).findIndex(Boolean);
@@ -72,22 +74,33 @@ function particleName({ type, color, size }) {
   return `minecraft:dust{color:[${r},${g},${b}],scale:${size.toFixed(2)}}`;
 }
 
-// The arm of a player that holds something hangs 18 degrees forward, and the object points forward from the hand
-function handPlace(point, model, box, side) {
-  const scale = model.display.thirdperson_righthand.scale[0];
-  const [x, y, z] = point.map((v, k) => ((v - (box.min[k] + box.max[k]) / 2) * scale) / 16);
-  const forward = y + 0.125 + 2.5 / 16;
-  const [sin, cos] = [Math.sin(Math.PI / 10), Math.cos(Math.PI / 10)];
-  return [
-    (side === 'offhand' ? 1 : -1) * (0.355 - x),
-    0.732 + forward * sin - z * cos,
-    0.181 + forward * cos + z * sin,
-  ].map(round);
+// Where the game draws a point of the model, in blocks from the place that holds it
+function shownPlace([px, py, pz], { rotation = [0, 0, 0], translation = [0, 0, 0], scale = [1, 1, 1] } = {}) {
+  const turn = new THREE.Euler(...rotation.map(THREE.MathUtils.degToRad), 'XYZ');
+  return new THREE.Vector3(-px, py - 8, -pz).multiply(new THREE.Vector3(...scale)).applyEuler(turn)
+    .add(new THREE.Vector3(...translation)).divideScalar(16).toArray();
 }
 
-const command = (emitter, place, spread) => `particle ${particleName(emitter)} ${place} ${spread.map(round).join(' ')} ${emitter.speed} ${emitter.amount} normal`;
+// For the other players: the arm that holds the object hangs 18 degrees forward
+function handPlace(point, display) {
+  const [x, y, z] = shownPlace(point, display.thirdperson_righthand);
+  const forward = y + 0.125;
+  const [sin, cos] = [Math.sin(Math.PI / 10), Math.cos(Math.PI / 10)];
+  return [-0.355 - x, 0.732 + forward * sin + z * cos, 0.181 + forward * cos - z * sin];
+}
 
-function dataFiles({ id, kind, model, box, emitters }) {
+// For the one who holds it, whose hand is drawn in another place, in front of the eyes.
+// A bit farther in the same direction, so the particles do not look huge
+const VIEW_DISTANCE = 1.5;
+function viewPlace(point, display) {
+  const [x, y, z] = shownPlace(point, display.firstperson_righthand);
+  return [-0.56 - x, y - 0.52, 0.72 - z].map((v) => v * VIEW_DISTANCE);
+}
+
+const local = (place) => place.map((v) => `^${round(v) || ''}`).join(' ');
+const command = (emitter, place, spread, viewers = '') => `particle ${particleName(emitter)} ${place} ${spread.map(round).join(' ')} ${emitter.speed} ${emitter.amount} normal${viewers && ` ${viewers}`}`;
+
+function dataFiles({ id, kind, model, emitters }) {
   const path = `${NAMESPACE}:${id}`;
   const functions = new Map();
   const add = (name, ...content) => functions.set(name, [...(functions.get(name) || []), ...content]);
@@ -97,13 +110,20 @@ function dataFiles({ id, kind, model, box, emitters }) {
   for (const emitter of emitters) {
     const loop = `every_${emitter.every}`;
     if (kind === 'block') {
-      const place = [emitter.point[0], emitter.point[1] - 0.5, emitter.point[2]].map((v) => `^${round(v) || ''}`).join(' ');
+      const place = local([emitter.point[0], emitter.point[1] - 0.5, emitter.point[2]]);
       add(loop, `execute as @e[type=minecraft:item_display,tag=${NAMESPACE}.${id}] at @s run ${command(emitter, place, emitter.spread)}`);
     } else {
-      const scale = model.display.thirdperson_righthand.scale[0];
+      const { display } = model;
+      const point = emitter.point.map((v) => v * 16);
+      const scaled = (slot, times = 1) => emitter.spread.map((v) => v * (slot?.scale?.[0] ?? 1) * times);
       for (const side of ['mainhand', 'offhand']) {
-        const place = handPlace(emitter.point.map((v) => v * 16), model, box, side).map((v) => `^${v || ''}`).join(' ');
-        add(loop, `execute as @a[gamemode=!spectator] if items entity @s weapon.${side} ${held} at @s rotated ~ 0 run ${command(emitter, place, emitter.spread.map((v) => v * scale))}`);
+        const sided = ([x, y, z]) => local([side === 'offhand' ? -x : x, y, z]);
+        const holder = `execute as @a[gamemode=!spectator] if items entity @s weapon.${side} ${held} at @s`;
+        add(
+          loop,
+          `${holder} rotated ~ 0 run ${command(emitter, sided(handPlace(point, display)), scaled(display.thirdperson_righthand), '@a[distance=0.01..]')}`,
+          `${holder} anchored eyes run ${command(emitter, sided(viewPlace(point, display)), scaled(display.firstperson_righthand, VIEW_DISTANCE), '@s')}`,
+        );
       }
     }
   }
