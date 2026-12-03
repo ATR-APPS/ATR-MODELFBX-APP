@@ -106,8 +106,14 @@ export function readArt(value, spec) {
   return { rows, colors };
 }
 
-// side: "front", "back", "left", "right", "top" or "bottom". motion: { material, palette, progress, sweep } in animated textures
-export function paintFace(data, stride, rect, material, { side, density, seed, art, pointAt, motion }) {
+// Steps, as if it had its own short ramp
+function lighten(color, effect, motion, place) {
+  const light = Math.round(motionTone(effect, motion.progress, place) * 10) / 10;
+  return color.map((c) => Math.round(light > 0 ? c + (255 - c) * light : c * (1 + light * 1.4)));
+}
+
+// skin: original drawing of the face, see skins.js. side: "front", "back", "left", "right", "top" or "bottom". motion: { material, palette, original, progress, sweep } in animated textures
+export function paintFace(data, stride, rect, material, { side, density, seed, art, pointAt, motion, skin, recolor, colorOf }) {
   const { x: left, y: top, w, h } = rect;
   const { ramp, contrast } = material;
   const pattern = PATTERNS[material.pattern];
@@ -116,25 +122,34 @@ export function paintFace(data, stride, rect, material, { side, density, seed, a
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const o = ((top + y) * stride + left + x) * 4;
-      let tone = 0.5 + pattern({ x, y, w, h, p, seed, tall: h >= w }) * contrast;
-      // Light comes from above, as in the game's own textures
-      if (side === 'top') tone += 0.08;
-      else if (side === 'bottom') tone -= 0.2;
-      else if (h > 1) tone += 0.1 - 0.2 * (y / (h - 1));
-      if (framed) {
-        if (y < p) tone += 0.15;
-        else if (y >= h - p) tone -= 0.15;
-        if (x < p) tone += 0.06;
-        else if (x >= w - p) tone -= 0.08;
-      }
       const place = motion && {
         point: pointAt((x + 0.5) / w, (y + 0.5) / h),
         random: [hash(x, y, seed + 51), hash(x, y, seed + 52)],
         sweep: motion.sweep,
       };
-      if (motion?.material) tone += motionTone(motion.material, motion.progress, place);
-      let color = ramp[clamp(Math.floor(tone * ramp.length), 0, ramp.length - 1)];
-      let alpha = material.holes && hash(x, y, seed + 31) < material.holes ? 0 : material.alpha;
+      let color;
+      let alpha;
+      if (skin) {
+        const pixel = skin.pixelAt(x, y, motion?.sourceProgress);
+        alpha = pixel.pop();
+        color = recolor ? recolor(pixel) : pixel;
+        if (alpha) for (const effect of motion?.original || []) if (!effect.colors || effect.colors.has(colorOf(pixel))) color = lighten(color, effect, motion, place);
+      } else {
+        let tone = 0.5 + pattern({ x, y, w, h, p, seed, tall: h >= w }) * contrast;
+        // Light comes from above, as in the game's own textures
+        if (side === 'top') tone += 0.08;
+        else if (side === 'bottom') tone -= 0.2;
+        else if (h > 1) tone += 0.1 - 0.2 * (y / (h - 1));
+        if (framed) {
+          if (y < p) tone += 0.15;
+          else if (y >= h - p) tone -= 0.15;
+          if (x < p) tone += 0.06;
+          else if (x >= w - p) tone -= 0.08;
+        }
+        if (motion?.material) tone += motionTone(motion.material, motion.progress, place);
+        color = ramp[clamp(Math.floor(tone * ramp.length), 0, ramp.length - 1)];
+        alpha = material.holes && hash(x, y, seed + 31) < material.holes ? 0 : material.alpha;
+      }
       if (art) {
         const row = art.rows[Math.floor((y * art.rows.length) / h)];
         const char = row[Math.floor((x * row.length) / w)];
@@ -142,11 +157,7 @@ export function paintFace(data, stride, rect, material, { side, density, seed, a
         else if (art.colors.get(char)) {
           color = art.colors.get(char);
           const effect = motion?.palette.get(char);
-          if (effect) {
-            // Steps, as if it had its own short ramp
-            const light = Math.round(motionTone(effect, motion.progress, place) * 10) / 10;
-            color = color.map((c) => Math.round(light > 0 ? c + (255 - c) * light : c * (1 + light * 1.4)));
-          }
+          if (effect) color = lighten(color, effect, motion, place);
           alpha = material.alpha;
         }
       }

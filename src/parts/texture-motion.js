@@ -21,19 +21,38 @@ const EFFECTS = {
   },
 };
 
+const readEffect = (value, effect) => ({
+  run: EFFECTS[effect],
+  cycles: clamp(Math.round(Number(value.cycles)) || 1, 1, 4),
+  strength: clamp(Number(value.strength ?? 1) || 0, 0.1, 2),
+});
+
+// Effects over the original drawings of an imported model: they point to cubes and colors
+function readOriginal(spec, problems) {
+  if (!spec.imported) return [];
+  const cubes = new Set(spec.cubes.map((cube) => cube?.name));
+  return (Array.isArray(spec.textureAnimation.original) ? spec.textureAnimation.original : []).flatMap((raw) => {
+    if (!Object.hasOwn(EFFECTS, raw?.effect)) {
+      problems.push(`textureAnimation: unknown effect "${raw?.effect}"`);
+      return [];
+    }
+    const pick = (field, known) => {
+      if (!Array.isArray(raw[field])) return null;
+      const names = raw[field].map((name) => (field === 'colors' ? String(name).toLowerCase() : String(name)));
+      for (const name of names) if (!known.has(name)) problems.push(`textureAnimation: unknown ${field} "${name}"`);
+      return new Set(names.filter((name) => known.has(name)));
+    };
+    return [{ ...readEffect(raw, raw.effect), cubes: pick('cubes', cubes), colors: pick('colors', new Set(spec.colors)) }];
+  });
+}
+
 function readEffects(raw, known, label, problems) {
   const effects = new Map();
   for (const [name, value] of Object.entries(raw && typeof raw === 'object' ? raw : {})) {
     const effect = typeof value === 'string' ? value : value?.effect;
     if (!known.has(name)) problems.push(`textureAnimation: unknown ${label} "${name}"`);
     else if (!Object.hasOwn(EFFECTS, effect)) problems.push(`textureAnimation: unknown effect "${effect}"`);
-    else {
-      effects.set(name, {
-        run: EFFECTS[effect],
-        cycles: clamp(Math.round(Number(value.cycles)) || 1, 1, 4),
-        strength: clamp(Number(value.strength ?? 1) || 0, 0.1, 2),
-      });
-    }
+    else effects.set(name, readEffect(value, effect));
   }
   return effects;
 }
@@ -43,15 +62,17 @@ export function readTextureMotion(spec, size, problems) {
   if (!raw || typeof raw !== 'object') return null;
   const materials = readEffects(raw.materials, new Set((Array.isArray(spec.materials) ? spec.materials : []).map((item) => item?.name)), 'material', problems);
   const palette = readEffects(raw.palette, new Set(Object.keys(spec.palette || {})), 'palette character', problems);
+  const original = readOriginal(spec, problems);
   const count = Math.min(MAX_FRAMES, Math.floor(MAX_HEIGHT / size));
-  if ((!materials.size && !palette.size) || count < 2) return null;
+  if ((!materials.size && !palette.size && !original.length) || count < 2) return null;
   const seconds = clamp(Number(raw.seconds) || 2, 0.8, 8);
   const frameTime = Math.max(1, Math.round((seconds * TICKS) / count));
-  return { materials, palette, count, frameTime, seconds: (frameTime * count) / TICKS };
+  // keep: the movement that the original texture already had goes on under the new one
+  return { materials, palette, original, keep: raw.keep === true, count, frameTime, seconds: (frameTime * count) / TICKS };
 }
 
 export function motionTone(effect, progress, place) {
   return effect.strength * effect.run({ ...place, phase: fract(progress * effect.cycles) });
 }
 
-export const writeMcmeta = ({ frameTime }) => JSON.stringify({ animation: { frametime: frameTime, interpolate: true } }, null, 2);
+export const writeMcmeta = ({ frameTime, sharp }) => JSON.stringify({ animation: { frametime: frameTime, interpolate: !sharp } }, null, 2);

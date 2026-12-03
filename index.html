@@ -21,6 +21,10 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 7 5.8v5.4l5 2.8 5-2.8V5.8zM7 5.8l5 2.8 5-2.8M12 8.6V14M7 11.2l-4 2.3v4.7L7 20.5l5-2.8V14M17 11.2l4 2.3v4.7l-4 2.3-5-2.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
       <span data-i18n="parts.open"></span>
     </button>
+    <button id="lib-open" type="button" class="photo3d-btn" data-i18n-title="library.openTitle" data-i18n-label="library.title">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6.5v6.5H4zM13.5 4H20v6.5h-6.5zM4 13.5h6.5V20H4zM13.5 13.5H20V20h-6.5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+      <span data-i18n="library.title"></span>
+    </button>
     <button id="photo3d-open" type="button" class="photo3d-btn" data-i18n-title="photo3d.openTitle">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-2h6l2 2h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
       <span data-i18n="photo3d.open"></span>
@@ -249,6 +253,7 @@
             <p id="voxel-result" class="result"></p>
           </div>
           <p id="native-info" class="result" hidden></p>
+          <button id="native-edit" type="button" class="btn btn-sm" data-i18n="parts.edit" hidden></button>
           <div class="actions">
             <button id="dl-zip" class="btn primary"></button>
             <div class="actions-row">
@@ -269,6 +274,27 @@
       </aside>
     </section>
   </main>
+
+  <div id="lib-modal" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="lib-title">
+      <div class="modal-head">
+        <h2 id="lib-title" data-i18n="library.title"></h2>
+        <button id="lib-close" type="button" class="modal-close" data-i18n-label="library.close">×</button>
+      </div>
+      <div class="modal-body">
+        <p id="lib-empty" class="lib-empty" data-i18n="library.empty" hidden></p>
+        <ul id="lib-grid" class="lib-grid"></ul>
+        <p id="lib-progress" class="p3d-progress" role="status"></p>
+      </div>
+      <div id="lib-foot" class="modal-foot" hidden>
+        <input id="lib-pack-name" class="p3d-url" type="text" maxlength="40" data-i18n-placeholder="library.packName" data-i18n-label="library.packName">
+        <div class="modal-actions">
+          <button id="lib-all" type="button" class="btn btn-sm"></button>
+          <button id="lib-pack" type="button" class="btn btn-sm primary"></button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <div id="pb-modal" class="modal-backdrop" hidden>
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="pb-title">

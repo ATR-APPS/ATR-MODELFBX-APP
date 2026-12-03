@@ -54,9 +54,8 @@ export function writeJavaModel(bbmodel, texture) {
   };
 }
 
-function resourcePack({ id, model, texture, frames }) {
+function resourceFiles({ id, model, texture, frames }) {
   return [
-    ['pack.mcmeta', packMeta(titleOf(id), RESOURCE_FORMATS)],
     [`assets/${NAMESPACE}/items/${id}.json`, json({ model: { type: 'minecraft:model', model: `${NAMESPACE}:item/${id}` } })],
     [`assets/${NAMESPACE}/models/item/${id}.json`, json(writeJavaModel(model, `${NAMESPACE}:item/${id}`))],
     ...textureFiles(`assets/${NAMESPACE}/textures/item/${id}.png`, texture, frames),
@@ -88,7 +87,7 @@ function handPlace(point, model, box, side) {
 
 const command = (emitter, place, spread) => `particle ${particleName(emitter)} ${place} ${spread.map(round).join(' ')} ${emitter.speed} ${emitter.amount} normal`;
 
-function dataPack({ id, kind, model, box, emitters }) {
+function dataFiles({ id, kind, model, box, emitters }) {
   const path = `${NAMESPACE}:${id}`;
   const functions = new Map();
   const add = (name, ...content) => functions.set(name, [...(functions.get(name) || []), ...content]);
@@ -122,7 +121,6 @@ function dataPack({ id, kind, model, box, emitters }) {
   }
 
   return [
-    ['pack.mcmeta', packMeta(titleOf(id), DATA_FORMATS)],
     // A loot table, because the way of writing a name in a command changed in 1.21.5
     [`data/${NAMESPACE}/loot_table/${id}.json`, json({
       type: 'minecraft:command',
@@ -139,13 +137,22 @@ function dataPack({ id, kind, model, box, emitters }) {
       }],
     })],
     ...[...functions].map(([name, content]) => [`data/${NAMESPACE}/function/${id}/${name}.mcfunction`, lines(content)]),
-    ...(loops.length ? [['data/minecraft/tags/function/load.json', json({ values: [`${path}/start`] })]] : []),
+  ];
+}
+
+function dataPack(title, items) {
+  const starts = items.filter(({ emitters }) => emitters.length).map(({ id }) => `${NAMESPACE}:${id}/start`);
+  return [
+    ['pack.mcmeta', packMeta(title, DATA_FORMATS)],
+    ...items.flatMap(dataFiles),
+    ...(items.length > 1 ? [[`data/${NAMESPACE}/function/give_all.mcfunction`, lines(items.map(({ id }) => `function ${NAMESPACE}:${id}/give`))]] : []),
+    ...(starts.length ? [['data/minecraft/tags/function/load.json', json({ values: starts })]] : []),
   ];
 }
 
 // ---- Plugins ----
 
-function itemPlugins({ id, kind, model, box, texture, frames, resources }) {
+function itemPlugins({ id, kind, model, box, texture, frames }) {
   const material = baseItem(id, kind).toUpperCase();
   const title = titleOf(id);
   const own = `${NAMESPACE}/${id}`;
@@ -161,7 +168,6 @@ function itemPlugins({ id, kind, model, box, texture, frames, resources }) {
       `    item_model: ${NAMESPACE}:${id}`,
       block ? ['  Mechanics:', '    furniture:', '      rotatable: true', '      limited_placing:', '        roof: false', '        floor: true', '        wall: false', '      hitbox:', '        barriers:', ...floors.map((floor) => `          - ${floor}`)] : null,
     )],
-    [`plugins/Nexo/pack/external_packs/${id}.zip`, resources],
 
     [`plugins/Oraxen/items/${id}.yml`, lines(
       `${id}:`,
@@ -192,10 +198,12 @@ function itemPlugins({ id, kind, model, box, texture, frames, resources }) {
 }
 
 function mythicMob({ id, emitters, animations, box }) {
-  const has = (name) => animations.includes(name);
+  // Other authors use names such as "hammer_attack_1"
+  const find = (word) => animations.find((name) => name === word) || animations.find((name) => name.toLowerCase().includes(word));
+  const [attack, hurt] = ['attack', 'hurt'].map(find);
   const triggers = { attack: '~onAttack', hurt: '~onDamaged', death: '~onDeath' };
   const tall = box.max[1] / 16;
-  const hostile = has('attack');
+  const hostile = Boolean(attack);
   return lines(
     `${id}:`,
     // An adult husk attacks and does not burn in the sun; a pig only walks around
@@ -211,8 +219,8 @@ function mythicMob({ id, emitters, animations, box }) {
     hostile ? '    Adult: true' : null,
     '  Skills:',
     `  - model{mid=${id}} @self ~onSpawn`,
-    has('attack') ? `  - state{mid=${id};s=attack;li=1;lo=1} @self ~onAttack` : null,
-    has('hurt') ? `  - state{mid=${id};s=hurt;li=1;lo=1} @self ~onDamaged` : null,
+    attack ? `  - state{mid=${id};s=${attack};li=1;lo=1} @self ~onAttack` : null,
+    hurt ? `  - state{mid=${id};s=${hurt};li=1;lo=1} @self ~onDamaged` : null,
     emitters.map((emitter, i) => {
       const [x, y, z] = emitter.spread.map(round);
       const dust = emitter.type === 'dust' ? `;color=${emitter.color};size=${emitter.size}` : '';
@@ -236,12 +244,47 @@ export function writePluginModel(model, { emitters, box }) {
     collect(item.children);
   });
   collect(outliner);
-  // Already prepared for the plugins
-  if (groups.some((group) => group.name === 'hitbox')) return JSON.stringify(model);
+  // Already prepared for the plugins: only the points of the particles can be new
+  const ready = groups.some((group) => group.name === 'hitbox');
 
   const newGroup = (name, origin, rotation, children) => ({
     name, origin: origin.map(round), rotation, color: 0, uuid: crypto.randomUUID(), export: true, mirror_uv: false, isOpen: false, locked: false, visibility: true, autouv: 0, children,
   });
+  // The file looks the other way: X and Z change their sign
+  const addPoints = (find) => emitters.forEach(({ bone, offset: [x, y, z] }, i) => {
+    const parent = find(bone);
+    const [px, py, pz] = parent?.origin || [0, 0, 0];
+    (parent?.children || outliner).push(newGroup(`fx${i + 1}`, [px - x * 16, py + y * 16, pz - z * 16], [0, 0, 0], []));
+  });
+  const finish = (changes) => {
+    const result = { ...model, outliner, ...changes };
+    delete result.groups;
+    if (isVersion5(model)) {
+      const data = [];
+      const split = (items) => items.map((item) => {
+        if (typeof item === 'string') return item;
+        const { children, ...group } = item;
+        data.push({ ...group, children: [] });
+        return { uuid: group.uuid, isOpen: false, children: split(children) };
+      });
+      result.outliner = split(outliner);
+      result.groups = data;
+    }
+    return JSON.stringify(result);
+  };
+  if (ready) {
+    const clean = (items) => {
+      for (let i = items.length - 1; i >= 0; i--) {
+        if (typeof items[i] === 'string') continue;
+        if (/^fx\d+$/.test(items[i].name) && !items[i].children.length) items.splice(i, 1);
+        else clean(items[i].children);
+      }
+    };
+    clean(outliner);
+    addPoints((bone) => groups.find((group) => group.name === bone));
+    return finish({});
+  }
+
   const used = new Set(['hitbox', ...emitters.map((_, i) => `fx${i + 1}`)]);
   const unique = (wanted) => {
     let name = wanted;
@@ -277,12 +320,7 @@ export function writePluginModel(model, { emitters, box }) {
   });
   wrap(outliner);
 
-  // The file looks the other way: X and Z change their sign
-  emitters.forEach(({ bone, offset: [x, y, z] }, i) => {
-    const parent = byName.get(bone);
-    const [px, py, pz] = parent?.origin || [0, 0, 0];
-    (parent?.children || outliner).push(newGroup(`fx${i + 1}`, [px - x * 16, py + y * 16, pz - z * 16], [0, 0, 0], []));
-  });
+  addPoints((bone) => byName.get(bone));
 
   const half = round(Math.max(4, (box.max[0] - box.min[0] + box.max[2] - box.min[2]) / 2) * 0.4);
   const hitbox = {
@@ -295,30 +333,16 @@ export function writePluginModel(model, { emitters, box }) {
   const renamed = new Map(groups.map((group) => [group.uuid, labels.get(group)]));
   const stored = emitters.map((emitter) => ({ ...emitter, bone: labels.get(byName.get(emitter.bone)) || null }));
   for (const group of groups) group.name = labels.get(group);
-  const result = {
-    ...model,
+  return finish({
     elements: [...elements.values(), hitbox],
-    outliner,
     unhandled_root_fields: { ...model.unhandled_root_fields, ...(stored.length ? { [PARTICLES_FIELD]: stored } : {}) },
-  };
-  if (model.animations) {
-    result.animations = model.animations.map((animation) => ({
-      ...animation,
-      animators: Object.fromEntries(Object.entries(animation.animators || {}).map(([id, item]) => [id, renamed.has(id) ? { ...item, name: renamed.get(id) } : item])),
-    }));
-  }
-  if (isVersion5(model)) {
-    const data = [];
-    const split = (items) => items.map((item) => {
-      if (typeof item === 'string') return item;
-      const { children, ...group } = item;
-      data.push({ ...group, children: [] });
-      return { uuid: group.uuid, isOpen: false, children: split(children) };
-    });
-    result.outliner = split(outliner);
-    result.groups = data;
-  }
-  return JSON.stringify(result);
+    ...(model.animations ? {
+      animations: model.animations.map((animation) => ({
+        ...animation,
+        animators: Object.fromEntries(Object.entries(animation.animators || {}).map(([id, item]) => [id, renamed.has(id) ? { ...item, name: renamed.get(id) } : item])),
+      })),
+    } : {}),
+  });
 }
 
 function mobPlugins({ id, json: source, emitters, animations, box }) {
@@ -336,7 +360,7 @@ const GUIDES = {
   es: {
     file: 'LEEME.txt',
     head: (title) => [title.toUpperCase(), 'Para Minecraft Java 1.21.4 o más nuevo.', ''],
-    mob: (id, { events }) => [
+    mob: (ids, { events }) => [
       'Un mob con modelo propio necesita plugins: Minecraft por sí solo no puede añadir mobs nuevos.',
       'Necesitas MythicMobs y UNO de estos dos: BetterModel o ModelEngine. No uses los dos a la vez.',
       '',
@@ -349,21 +373,23 @@ const GUIDES = {
       '4. Los jugadores necesitan el resource pack que crea el plugin:',
       '   BetterModel lo deja en  plugins/BetterModel/build.zip',
       '   ModelEngine lo deja en  plugins/ModelEngine',
-      `5. Aparece el mob:  /mm m spawn ${id}`,
+      ids.length > 1 ? '5. Aparece los mobs:' : `5. Aparece el mob:  /mm m spawn ${ids[0]}`,
+      ids.length > 1 ? ids.map((id) => `   /mm m spawn ${id}`) : null,
       '',
       'QUÉ INCLUYE',
       '- La cabeza sigue con la mirada, si el hueso se llama "head".',
       '- Las animaciones idle, walk y death se activan solas; attack y hurt las activa el archivo de MythicMobs.',
-      events ? '- Las partículas están en el archivo de MythicMobs. Salen de los huesos "fx1", "fx2"…, que puedes mover en Blockbench.' : '- Este modelo no tiene partículas.',
-      `- Vida, daño, velocidad y comportamiento se cambian en  plugins/MythicMobs/mobs/${id}.yml`,
+      events ? '- Las partículas están en el archivo de MythicMobs. Salen de los huesos "fx1", "fx2"…, que puedes mover en Blockbench.' : '- No incluye partículas.',
+      `- Vida, daño, velocidad y comportamiento se cambian en  plugins/MythicMobs/mobs/${ids.length > 1 ? '' : `${ids[0]}.yml`}`,
     ],
-    item: (id, { events, block }) => [
+    item: (ids, { base, events, blocks }) => [
       'OPCIÓN A: SIN PLUGINS',
-      `1. Resource pack: en un mundo tuyo, copia  resource_pack/${id}_resource_pack.zip  en la carpeta "resourcepacks" del juego y actívalo en Opciones. En un servidor, usa "resource-pack" en server.properties.`,
-      `2. Datapack: copia  datapack/${id}_datapack.zip  en la carpeta "datapacks" del mundo y escribe  /reload`,
-      `3. Consigue el objeto:  /function atr:${id}/give`,
-      block ? `4. Colócalo donde estás, mirándote:  /function atr:${id}/place   Quita el más cercano:  /function atr:${id}/remove` : null,
-      block ? '   Así es solo decoración: no se puede chocar con él. Para que sea sólido usa la opción B.' : null,
+      `1. Resource pack: en un mundo tuyo, copia  resource_pack/${base}_resource_pack.zip  en la carpeta "resourcepacks" del juego y actívalo en Opciones. En un servidor, usa "resource-pack" en server.properties.`,
+      `2. Datapack: copia  datapack/${base}_datapack.zip  en la carpeta "datapacks" del mundo y escribe  /reload`,
+      ids.length > 1 ? '3. Consigue todos los objetos:  /function atr:give_all   O uno solo:' : `3. Consigue el objeto:  /function atr:${ids[0]}/give`,
+      ids.length > 1 ? ids.map((id) => `   /function atr:${id}/give`) : null,
+      blocks.map((id, i) => `${i ? '  ' : '4.'} ${ids.length > 1 ? `Coloca "${id}"` : 'Colócalo'} donde estás, mirándote:  /function atr:${id}/place   Quita el más cercano:  /function atr:${id}/remove`),
+      blocks.length ? '   Así es solo decoración: no se puede chocar con él. Para que sea sólido usa la opción B.' : null,
       '',
       'OPCIÓN B: CON NEXO, ORAXEN O ITEMSADDER',
       '1. Copia en la carpeta "plugins" de tu servidor solo la carpeta del plugin que uses.',
@@ -371,17 +397,17 @@ const GUIDES = {
       '   Nexo:        /nexo reload',
       '   Oraxen:      /oraxen reload all',
       '   ItemsAdder:  /iazip',
-      `3. El objeto se llama "${id}" (en ItemsAdder, "atr:${id}"). Estos plugins ya envían el resource pack: no hace falta el de la opción A.`,
+      `3. ${ids.length > 1 ? `Los objetos se llaman ${ids.map((id) => `"${id}"`).join(', ')} (en ItemsAdder, con "atr:" delante)` : `El objeto se llama "${ids[0]}" (en ItemsAdder, "atr:${ids[0]}")`}. Estos plugins ya envían el resource pack: no hace falta el de la opción A.`,
       events ? '4. Para las partículas copia también el datapack de la opción A.' : null,
-      events && block ? `   En los bloques, las partículas solo salen de los colocados con  /function atr:${id}/place` : null,
+      events && blocks.length ? `   En los bloques, las partículas solo salen de los colocados con  /function atr:${blocks.length > 1 ? 'NOMBRE' : blocks[0]}/place` : null,
       '',
-      events && !block ? 'Las partículas salen al llevar el objeto en la mano. Su posición se calcula para el brazo quieto, así que no sigue cada golpe.' : null,
+      events && blocks.length < ids.length ? 'Las partículas salen al llevar el objeto en la mano. Su posición se calcula para el brazo quieto, así que no sigue cada golpe.' : null,
     ],
   },
   en: {
     file: 'README.txt',
     head: (title) => [title.toUpperCase(), 'For Minecraft Java 1.21.4 or newer.', ''],
-    mob: (id, { events }) => [
+    mob: (ids, { events }) => [
       'A mob with its own model needs plugins: Minecraft alone cannot add new mobs.',
       'You need MythicMobs and ONE of these two: BetterModel or ModelEngine. Do not use both at the same time.',
       '',
@@ -394,21 +420,23 @@ const GUIDES = {
       '4. Players need the resource pack created by the plugin:',
       '   BetterModel leaves it in  plugins/BetterModel/build.zip',
       '   ModelEngine leaves it in  plugins/ModelEngine',
-      `5. Spawn the mob:  /mm m spawn ${id}`,
+      ids.length > 1 ? '5. Spawn the mobs:' : `5. Spawn the mob:  /mm m spawn ${ids[0]}`,
+      ids.length > 1 ? ids.map((id) => `   /mm m spawn ${id}`) : null,
       '',
       'WHAT IS INCLUDED',
       '- The head follows its target, if the bone is called "head".',
       '- The idle, walk and death animations start on their own; attack and hurt are started by the MythicMobs file.',
-      events ? '- Particles are in the MythicMobs file. They come out of the bones "fx1", "fx2"…, which you can move in Blockbench.' : '- This model has no particles.',
-      `- Health, damage, speed and behavior are changed in  plugins/MythicMobs/mobs/${id}.yml`,
+      events ? '- Particles are in the MythicMobs file. They come out of the bones "fx1", "fx2"…, which you can move in Blockbench.' : '- It has no particles.',
+      `- Health, damage, speed and behavior are changed in  plugins/MythicMobs/mobs/${ids.length > 1 ? '' : `${ids[0]}.yml`}`,
     ],
-    item: (id, { events, block }) => [
+    item: (ids, { base, events, blocks }) => [
       'OPTION A: WITHOUT PLUGINS',
-      `1. Resource pack: in your own world, copy  resource_pack/${id}_resource_pack.zip  to the "resourcepacks" folder of the game and turn it on in Options. On a server, use "resource-pack" in server.properties.`,
-      `2. Data pack: copy  datapack/${id}_datapack.zip  to the "datapacks" folder of the world and type  /reload`,
-      `3. Get the item:  /function atr:${id}/give`,
-      block ? `4. Place it where you stand, facing you:  /function atr:${id}/place   Remove the nearest one:  /function atr:${id}/remove` : null,
-      block ? '   This way it is only decoration, without collisions. Use option B to make it solid.' : null,
+      `1. Resource pack: in your own world, copy  resource_pack/${base}_resource_pack.zip  to the "resourcepacks" folder of the game and turn it on in Options. On a server, use "resource-pack" in server.properties.`,
+      `2. Data pack: copy  datapack/${base}_datapack.zip  to the "datapacks" folder of the world and type  /reload`,
+      ids.length > 1 ? '3. Get all the items:  /function atr:give_all   Or only one:' : `3. Get the item:  /function atr:${ids[0]}/give`,
+      ids.length > 1 ? ids.map((id) => `   /function atr:${id}/give`) : null,
+      blocks.map((id, i) => `${i ? '  ' : '4.'} Place ${ids.length > 1 ? `"${id}"` : 'it'} where you stand, facing you:  /function atr:${id}/place   Remove the nearest one:  /function atr:${id}/remove`),
+      blocks.length ? '   This way it is only decoration, without collisions. Use option B to make it solid.' : null,
       '',
       'OPTION B: WITH NEXO, ORAXEN OR ITEMSADDER',
       '1. Copy only the folder of the plugin you use to the "plugins" folder of your server.',
@@ -416,38 +444,55 @@ const GUIDES = {
       '   Nexo:        /nexo reload',
       '   Oraxen:      /oraxen reload all',
       '   ItemsAdder:  /iazip',
-      `3. The item is called "${id}" ("atr:${id}" in ItemsAdder). These plugins already send the resource pack: the one in option A is not needed.`,
+      `3. ${ids.length > 1 ? `The items are called ${ids.map((id) => `"${id}"`).join(', ')} (with "atr:" before the name in ItemsAdder)` : `The item is called "${ids[0]}" ("atr:${ids[0]}" in ItemsAdder)`}. These plugins already send the resource pack: the one in option A is not needed.`,
       events ? '4. For the particles, copy the data pack of option A too.' : null,
-      events && block ? `   In blocks, particles only come out of the ones placed with  /function atr:${id}/place` : null,
+      events && blocks.length ? `   In blocks, particles only come out of the ones placed with  /function atr:${blocks.length > 1 ? 'NAME' : blocks[0]}/place` : null,
       '',
-      events && !block ? 'Particles come out while the item is held. Their place is calculated for a still arm, so they do not follow every swing.' : null,
+      events && blocks.length < ids.length ? 'Particles come out while the item is held. Their place is calculated for a still arm, so they do not follow every swing.' : null,
     ],
   },
 };
 
-// native: { json, kind, frames, emitters, animations, box }
-export async function buildServerPack(native, name, language) {
-  const id = modelId(name);
+// models: [{ name, native: { json, kind, frames, emitters, animations, box } }]. Several models share the same packs
+export async function buildServerPack(models, language, packName) {
   const guide = GUIDES[language] || GUIDES.en;
-  const { kind, frames, emitters } = native;
-  const info = { events: emitters.length > 0, block: kind === 'block' };
-  const guideFile = [guide.file, `\ufeff${lines(guide.head(titleOf(id)), guide[kind === 'entity' ? 'mob' : 'item'](id, info)).replace(/\n/g, '\r\n')}`];
-  // To look at it again in this web or in Blockbench
-  const preview = [`${id}.bbmodel`, native.json];
-  if (kind === 'entity') return { id, entries: [guideFile, preview, ...mobPlugins({ ...native, id })] };
-
-  const model = JSON.parse(native.json);
-  const texture = new Uint8Array(await (await fetch(model.textures[0].source)).arrayBuffer());
-  const data = { ...native, id, model, texture, frames };
-  const resources = await buildZip(resourcePack(data));
-  return {
-    id,
-    entries: [
-      guideFile,
-      preview,
-      [`resource_pack/${id}_resource_pack.zip`, resources],
-      [`datapack/${id}_datapack.zip`, await buildZip(dataPack(data))],
-      ...itemPlugins({ ...data, resources }),
-    ],
-  };
+  const ids = new Set();
+  const named = models.map(({ name, native }) => {
+    const wanted = modelId(name);
+    let id = wanted;
+    for (let i = 2; ids.has(id); i++) id = `${wanted}_${i}`;
+    ids.add(id);
+    return { ...native, id };
+  });
+  const base = named.length === 1 ? named[0].id : modelId(packName);
+  const title = titleOf(base);
+  const mobs = named.filter(({ kind }) => kind === 'entity');
+  const items = await Promise.all(named.filter(({ kind }) => kind !== 'entity').map(async (item) => {
+    const model = JSON.parse(item.json);
+    return { ...item, model, texture: new Uint8Array(await (await fetch(model.textures[0].source)).arrayBuffer()) };
+  }));
+  const idsOf = (list) => list.map(({ id }) => id);
+  const events = (list) => list.some(({ emitters }) => emitters.length > 0);
+  const text = lines(
+    guide.head(title),
+    items.length ? guide.item(idsOf(items), { base, events: events(items), blocks: idsOf(items.filter(({ kind }) => kind === 'block')) }).flat() : null,
+    items.length && mobs.length ? ['', '----------------------------------------', '', 'MOBS', ''] : null,
+    mobs.length ? guide.mob(idsOf(mobs), { events: events(mobs) }).flat() : null,
+  );
+  const entries = [
+    [guide.file, `\ufeff${text.replace(/\n/g, '\r\n')}`],
+    // To look at them again in this web or in Blockbench
+    ...named.map(({ id, json: source }) => [`${id}.bbmodel`, source]),
+    ...mobs.flatMap(mobPlugins),
+  ];
+  if (items.length) {
+    const resources = await buildZip([['pack.mcmeta', packMeta(title, RESOURCE_FORMATS)], ...items.flatMap(resourceFiles)]);
+    entries.push(
+      [`resource_pack/${base}_resource_pack.zip`, resources],
+      [`datapack/${base}_datapack.zip`, await buildZip(dataPack(title, items))],
+      [`plugins/Nexo/pack/external_packs/${base}.zip`, resources],
+      ...items.flatMap(itemPlugins),
+    );
+  }
+  return { id: base, entries };
 }

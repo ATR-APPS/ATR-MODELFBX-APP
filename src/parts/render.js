@@ -52,6 +52,31 @@ export function renderPoses(group, clips) {
   }
 }
 
+const THUMB = 320;
+
+// Small picture with a transparent background for the list of models
+export function renderThumb(group) {
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+  try {
+    renderer.setSize(THUMB, THUMB, false);
+    const scene = new THREE.Scene();
+    const light = new THREE.DirectionalLight('#ffffff', 2);
+    light.position.set(0.4, 1.4, 1);
+    scene.add(group, light, new THREE.HemisphereLight('#ffffff', '#777777', 2));
+    const sphere = new THREE.Box3().setFromObject(group).getBoundingSphere(new THREE.Sphere());
+    const half = sphere.radius * 0.92;
+    const camera = new THREE.OrthographicCamera(-half, half, half, -half, 0, sphere.radius * 6);
+    camera.position.set(0.75, 0.5, 1).normalize().multiplyScalar(sphere.radius * 3).add(sphere.center);
+    camera.lookAt(sphere.center);
+    renderer.render(scene, camera);
+    return renderer.domElement.toDataURL('image/webp', 0.85);
+  } finally {
+    group.removeFromParent();
+    renderer.dispose();
+    renderer.forceContextLoss();
+  }
+}
+
 // Draws the six views on one sheet, so Claude can compare its model with the reference
 export function renderSheet(group) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });

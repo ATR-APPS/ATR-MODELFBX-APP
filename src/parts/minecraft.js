@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { buildClips, checkGround, readAnimations, writeAnimations } from './animation.js';
 import { PARTICLES_FIELD, readParticles } from './particles.js';
+import { changesKey, colorMatcher, effectsOf, hasTransparency, readRecolor, readSkin } from './skins.js';
 import { readTextureMotion } from './texture-motion.js';
 import { paintFace, readArt, readPixelMaterial, textSeed } from './pixel-art.js';
 
@@ -8,6 +9,8 @@ import { paintFace, readArt, readPixelMaterial, textSeed } from './pixel-art.js'
 // The model is designed facing +Z; the .bbmodel is turned half a circle because Minecraft's front is north (-Z).
 
 const MAX_CUBES = 500;
+export const MAX_IMPORTED_CUBES = 1000;
+const MAX_STRIP = 8192;
 const MAX_TEXTURE = 2048;
 const KINDS = ['item', 'block', 'entity'];
 // Java item and block models live in a 3x3x3 block space
@@ -41,7 +44,7 @@ export const isMinecraft = (spec) => Array.isArray(spec?.cubes);
 
 function readBones(spec, java, problems) {
   const bones = new Map();
-  for (const raw of Array.isArray(spec.bones) ? spec.bones.slice(0, 200) : []) {
+  for (const raw of Array.isArray(spec.bones) ? spec.bones.slice(0, spec.imported ? 1000 : 200) : []) {
     if (!raw?.name || bones.has(String(raw.name))) continue;
     let rotation = triple(raw.rotation, [0, 0, 0]);
     if (java && rotation.some(Boolean)) {
@@ -77,7 +80,7 @@ function javaRotation(rotation, name, problems) {
 
 function readCubes(spec, bones, java, problems) {
   const cubes = [];
-  spec.cubes.slice(0, MAX_CUBES).forEach((raw, i) => {
+  spec.cubes.slice(0, spec.imported ? MAX_IMPORTED_CUBES : MAX_CUBES).forEach((raw, i) => {
     const name = String(raw?.name || `cube_${i + 1}`);
     const a = triple(raw?.from, null);
     const b = triple(raw?.to, null);
@@ -99,7 +102,7 @@ function readCubes(spec, bones, java, problems) {
       from,
       to,
       bone: bones.has(String(raw.bone)) ? String(raw.bone) : null,
-      rotation: java ? javaRotation(rotation, name, problems) : rotation,
+      rotation: java && !raw.skin ? javaRotation(rotation, name, problems) : rotation,
       origin: triple(raw.origin, from.map((v, k) => (v + to[k]) / 2)),
       mirrored: false,
       seed: textSeed(name),
@@ -172,6 +175,7 @@ function separateFaces(cubes) {
   };
   const sorted = [...still].sort((a, b) => area(b) - area(a));
   sorted.forEach((cube, i) => {
+    if (cube.raw.skin) return;
     for (const { axis, sign } of Object.values(SIDES)) {
       if (cube.from[axis] === cube.to[axis]) continue;
       const key = sign > 0 ? 'to' : 'from';
@@ -186,7 +190,7 @@ function separateFaces(cubes) {
 
 // Faces buried in another cube of the same bone are never seen, even when the bone moves
 function isHidden(cube, { axis, sign }, cubes, opaque) {
-  if (cube.rotation.some(Boolean)) return false;
+  if (cube.raw.skin || cube.rotation.some(Boolean)) return false;
   const plane = sign > 0 ? cube.to[axis] : cube.from[axis];
   return cubes.some((other) => other !== cube && other.bone === cube.bone && !other.rotation.some(Boolean) && opaque(other)
     && (sign > 0 ? other.from[axis] <= plane && other.to[axis] > plane : other.to[axis] >= plane && other.from[axis] < plane)
@@ -287,7 +291,22 @@ export function buildMinecraft(spec, options) {
     }
     return materials.get(name);
   };
+  // Original drawing of a side, unless it was painted again
+  const skins = new Map();
+  const skinOf = (cube, side) => {
+    const skin = !cube.raw.material && !cube.raw.faces?.[side] && cube.raw.skin?.[side];
+    if (!skin) return null;
+    if (!skins.has(skin)) {
+      const read = readSkin(spec, skin);
+      skins.set(skin, { ...read, skin, holes: hasTransparency(read) });
+    }
+    return skins.get(skin);
+  };
+  const hasSide = (cube, side) => !cube.raw.skin || Boolean(cube.raw.material || cube.raw.faces?.[side] || cube.raw.skin[side]);
+  const recolorOf = readRecolor(spec, problems);
+  const colorOf = spec.colors?.length ? ((match) => (color) => spec.colors[match(color)])(colorMatcher(spec.colors)) : null;
   const hasHoles = (cube) => SIDE_NAMES.some((side) => {
+    if (cube.raw.skin && (!hasSide(cube, side) || skinOf(cube, side))) return !hasSide(cube, side) || skinOf(cube, side).holes;
     const material = materialOf(cube, side);
     return material.holes || material.finish === 'clear' || readArt(cube.raw.art?.[side], spec)?.rows.some((row) => row.includes('_'));
   });
@@ -300,16 +319,20 @@ export function buildMinecraft(spec, options) {
     for (const [side, info] of Object.entries(SIDES)) {
       const { axis } = info;
       const [w, h] = [info.right[0], info.down[0]].map((k) => cube.to[k] - cube.from[k]);
-      if (w <= 0 || h <= 0 || isHidden(cube, info, cubes, (other) => solid.get(other))) continue;
+      if (w <= 0 || h <= 0 || !hasSide(cube, cube.mirrored && axis === 0 ? OPPOSITE[side] : side) || isHidden(cube, info, cubes, (other) => solid.get(other))) continue;
       let drawn = cube.mirrored && axis === 0 ? OPPOSITE[side] : side;
       // Both sides of a flat plane show the same drawing, so its holes match
       const { art = {} } = cube.raw;
-      const behind = cube.from[axis] === cube.to[axis] && !art?.[drawn] && (art?.[OPPOSITE[drawn]] || ['back', 'left', 'bottom'].includes(drawn));
+      const behind = !cube.raw.skin && cube.from[axis] === cube.to[axis] && !art?.[drawn] && (art?.[OPPOSITE[drawn]] || ['back', 'left', 'bottom'].includes(drawn));
       if (behind) drawn = OPPOSITE[drawn];
-      const pixels = [w, h].map((v) => Math.max(1, Math.round((v / scale) * density - 0.1)));
-      const key = `${spec.cubes.indexOf(cube.raw)}|${drawn}`;
+      const skin = skinOf(cube, drawn);
+      const pixels = skin ? [skin.w, skin.h] : [w, h].map((v) => Math.max(1, Math.round((v / scale) * density - 0.1)));
+      // Many faces of an original model use the same piece of its texture
+      const key = skin && !cube.raw.art?.[drawn]
+        ? `${skin.skin.t}|${skin.skin.uv}|${skin.skin.finish}|${changesKey(spec, cube.raw.name)}`
+        : `${spec.cubes.indexOf(cube.raw)}|${drawn}`;
       if (!rects.has(key)) {
-        rects.set(key, { w: pixels[0], h: pixels[1], side: drawn, name: cube.raw.faces?.[drawn] ?? cube.raw.material, pointAt: placeOnFace(cube, drawn), material: materialOf(cube, drawn), seed: cube.seed + SIDE_NAMES.indexOf(drawn) * 7, art: readArt(cube.raw.art?.[drawn], spec) });
+        rects.set(key, { w: pixels[0], h: pixels[1], side: drawn, name: cube.raw.faces?.[drawn] ?? cube.raw.material, owner: cube.raw.name, skin, recolor: skin && recolorOf(cube.raw.name), colorOf, pointAt: placeOnFace(cube, drawn), material: skin ? { ...fallback, finish: skin.skin.finish || 'solid' } : materialOf(cube, drawn), seed: cube.seed + SIDE_NAMES.indexOf(drawn) * 7, art: readArt(cube.raw.art?.[drawn], spec) });
       }
       faces.push({ cube, side, rect: rects.get(key), flipU: cube.mirrored !== Boolean(behind && axis !== 1), flipV: Boolean(behind && axis === 1) });
     }
@@ -331,16 +354,23 @@ export function buildMinecraft(spec, options) {
   };
   const canvas = paintAll(1);
   const motion = options.still ? null : readTextureMotion(spec, size, problems);
+  const moving = [...rects.values()].filter(({ skin }) => skin?.count > 1).map(({ skin }) => spec.sources[skin.skin.t]);
   let frames = null;
   if (motion) {
     const moves = ({ name }) => motion.materials.get(name)?.run;
-    const reach = [...rects.values()].filter((rect) => moves(rect) || rect.art).flatMap((rect) => [[0, 0], [1, 0], [0, 1], [1, 1]].map(([u, v]) => {
+    const reach = [...rects.values()].filter((rect) => moves(rect) || rect.art || (rect.skin && effectsOf(motion.original, rect.owner).length)).flatMap((rect) => [[0, 0], [1, 0], [0, 1], [1, 1]].map(([u, v]) => {
       const [x, y, z] = rect.pointAt(u, v);
       return x + y + z * 0.5;
     }));
     const sweep = [Math.min(...reach), Math.max(...reach)];
-    const strip = paintAll(motion.count, (progress, rect) => ({ material: motion.materials.get(rect.name), palette: motion.palette, progress, sweep }));
+    const strip = paintAll(motion.count, (progress, rect) => ({ material: motion.materials.get(rect.name), palette: motion.palette, original: rect.skin && effectsOf(motion.original, rect.owner), progress, sourceProgress: motion.keep ? progress : 0, sweep }));
     frames = { canvas: strip, size, count: motion.count, frameTime: motion.frameTime, seconds: motion.seconds };
+  } else if (moving.length && !options.still) {
+    // The original texture was already animated
+    const [first] = moving.sort((a, b) => b.count - a.count);
+    const count = Math.min(first.count, Math.floor(MAX_STRIP / size));
+    const strip = paintAll(count, (progress) => ({ palette: new Map(), progress, sourceProgress: progress, sweep: [0, 0] }));
+    if (count > 1) frames = { canvas: strip, size, count, frameTime: first.frameTime, seconds: (first.frameTime * count) / 20, sharp: first.sharp };
   }
 
   const animations = java ? [] : readAnimations(spec, bones, problems);
@@ -349,12 +379,13 @@ export function buildMinecraft(spec, options) {
   checkGround(group, clips, problems);
   const matrixOf = boneMatrices(bones);
   const box = new THREE.Box3();
-  for (const cube of cubes) {
+  for (const cube of new Set(faces.map((face) => face.cube))) {
     const matrix = matrixOf(cube.bone).clone().multiply(turnAround(cube.origin, cube.rotation));
     box.union(new THREE.Box3(new THREE.Vector3(...cube.from), new THREE.Vector3(...cube.to)).applyMatrix4(matrix));
   }
   const emitters = options.particles === false ? [] : readParticles(spec, { bones, cubes, box, scale, java, matrixOf, matrixOfCube: (cube) => turnAround(cube.origin, cube.rotation) }, problems);
-  const data = { name: group.name, kind, java, bones, cubes, faces, canvas, frames, animations, emitters };
+  const display = java ? (spec.display || displaySettings(cubes, kind)) : null;
+  const data = { name: group.name, keepBones: Boolean(spec.imported), display, kind, java, bones, cubes, faces, canvas, frames, animations, emitters };
   return {
     group,
     clips,
@@ -366,6 +397,7 @@ export function buildMinecraft(spec, options) {
     emitters,
     box: { min: box.min.toArray(), max: box.max.toArray() },
     animations: animations.map(({ name }) => name),
+    pack: !java || Boolean(display.thirdperson_righthand?.scale),
     bbmodel: writeModel(data),
   };
 }
@@ -492,7 +524,7 @@ function displaySettings(cubes, kind) {
 
 const listGroups = (items) => items.flatMap((item) => (item.children ? [[item.uuid, item.name], ...listGroups(item.children)] : []));
 
-function writeModel({ name, kind, java, bones, cubes, faces, canvas, frames, animations, emitters }) {
+function writeModel({ name, keepBones, display, kind, java, bones, cubes, faces, canvas, frames, animations, emitters }) {
   const shift = java ? 8 : 0;
   const point = ([x, y, z]) => [round(shift - x), round(y), round(shift - z)];
   const turn = ([x, y, z]) => [round(-x), round(y), round(-z)];
@@ -506,7 +538,7 @@ function writeModel({ name, kind, java, bones, cubes, faces, canvas, frames, ani
       box_uv: false,
       rescale: false,
       locked: false,
-      light_emission: glowing.has(cube) ? 15 : 0,
+      light_emission: cube.raw.light ?? (glowing.has(cube) ? 15 : 0),
       render_order: 'default',
       allow_mirror_modeling: true,
       from: [x2, y1, z2],
@@ -545,7 +577,7 @@ function writeModel({ name, kind, java, bones, cubes, faces, canvas, frames, ani
       visibility: true,
       autouv: 0,
       children: childrenOf(bone.name),
-    })).filter((bone) => bone.children.length),
+    })).filter((bone) => keepBones || bone.children.length),
   ];
 
   const outliner = childrenOf(null);
@@ -581,14 +613,14 @@ function writeModel({ name, kind, java, bones, cubes, faces, canvas, frames, ani
       frame_time: frames?.frameTime || 1,
       frame_order_type: 'loop',
       frame_order: '',
-      frame_interpolate: Boolean(frames),
+      frame_interpolate: Boolean(frames && !frames.sharp),
       visible: true,
       internal: true,
       saved: false,
       uuid: crypto.randomUUID(),
       source: (frames?.canvas || canvas).toDataURL('image/png'),
     }],
-    ...(java ? { display: displaySettings(cubes, kind) } : {}),
+    ...(display ? { display } : {}),
     ...(animations.length ? { animations: writeAnimations(animations, boneIds) } : {}),
   });
 }

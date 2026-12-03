@@ -3,6 +3,7 @@ import * as THREE from 'three';
 // Bone animations. Keys are added to the rest pose, in model units and degrees, with the same curves as Blockbench.
 
 const MAX_ANIMATIONS = 20;
+const MAX_IMPORTED = 100;
 const MAX_LENGTH = 30;
 const RATE = 24;
 const BAKE_RATE = 60;
@@ -72,7 +73,14 @@ function mirrorTracks(tracks, shift, length) {
 export function readAnimations(spec, bones, problems) {
   const names = new Set();
   const animations = [];
-  for (const raw of Array.isArray(spec.animations) ? spec.animations.slice(0, MAX_ANIMATIONS) : []) {
+  for (const raw of Array.isArray(spec.animations) ? spec.animations.slice(0, spec.imported ? MAX_IMPORTED : MAX_ANIMATIONS) : []) {
+    // Animations of other files are already solved, see bbmodel.js
+    if (raw?.tracks) {
+      const tracks = new Map(raw.tracks.filter(([bone]) => bones.has(bone)));
+      if (tracks.size) animations.push({ name: raw.name, length: raw.length, loop: raw.loop, tracks });
+      names.add(raw.name);
+      continue;
+    }
     const name = String(raw?.name || '').replace(/[^\w.-]+/g, '_');
     const length = round(Math.min(MAX_LENGTH, Number(raw?.length) || 0));
     if (!name || names.has(name) || length < 0.05) {

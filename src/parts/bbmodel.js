@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { LocalizedError } from '../i18n.js';
 import { buildClips, valueAt } from './animation.js';
-import { SIDES, buildGroup, placeOnFace } from './minecraft.js';
+import { MAX_IMPORTED_CUBES, SIDES, buildGroup, placeOnFace } from './minecraft.js';
 import { readMolang } from './molang.js';
 import { readStoredParticles } from './particles.js';
+import { findColors, loadSources } from './skins.js';
 
 // Opens .bbmodel files made here or in Blockbench (versions 4 and 5), with their animations, animated textures and particles.
 // The file looks north (-Z) and the viewer shows the front on +Z, so everything turns half a circle.
@@ -20,6 +21,7 @@ const SIGNS = {
 const list = (value) => (Array.isArray(value) ? value : []);
 const triple = (value, fallback = [0, 0, 0]) => (Array.isArray(value) && value.length >= 3 ? value.slice(0, 3).map((v) => Number(v) || 0) : fallback);
 const turn = ([x, y, z]) => [-x, y, -z];
+const round = (x) => Math.round(x * 1000) / 1000 || 0;
 const baseName = (path) => String(path || '').split(/[\\/]/).pop().toLowerCase();
 
 export const isVersion5 = (model) => parseFloat(model.meta?.format_version) >= 5;
@@ -37,7 +39,15 @@ async function loadImage(texture, files) {
   else {
     const names = [texture.name, texture.path].map(baseName).filter(Boolean);
     const file = files.find(({ name }) => names.includes(baseName(name)));
-    if (file) blob = new Blob([file.bytes]);
+    if (file) {
+      blob = new Blob([file.bytes]);
+      // From now on the model carries its own textures
+      texture.source = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.replace(/^data:[^;,]*/, 'data:image/png'));
+        reader.readAsDataURL(blob);
+      });
+    }
   }
   return blob ? createImageBitmap(blob).catch(() => null) : null;
 }
@@ -80,7 +90,7 @@ async function readTexture(texture, resolution, files) {
     }
     return false;
   };
-  return { canvas, frames, width, height, isClear, missing: !image, glow: ['emissive', 'additive'].includes(texture.render_mode) };
+  return { canvas, frames, count: frames ? count : 1, frameTime: frames?.frameTime || 1, width, height, isClear, missing: !image, glow: ['emissive', 'additive'].includes(texture.render_mode) };
 }
 
 function readBones(tree, point) {
@@ -120,6 +130,7 @@ function cubeFaces(element, cube, findTexture) {
     const place = placeOnFace(cube, side);
     faces.push({
       cube,
+      side,
       texture,
       uvs: corners.map((_, i) => corners[(i + 4 - steps) % 4]),
       points: [[0, 0], [1, 0], [1, 1], [0, 1]].map(([u, v]) => place(u, v)),
@@ -212,9 +223,69 @@ function readAnimations(model, ids) {
       }
       if (Object.keys(channels).length) tracks.set(ids.get(id), channels);
     }
-    if (tracks.size) animations.push({ name: String(raw.name || 'animation'), length, loop: raw.loop === 'loop' || raw.loop === true ? 'loop' : 'once', tracks });
+    if (tracks.size) animations.push({ name: String(raw.name || 'animation'), length, loop: raw.loop === 'loop' || raw.loop === true ? 'loop' : raw.loop === 'hold' ? 'hold' : 'once', tracks });
   }
   return { animations, unknown };
+}
+
+// The same model described like the ones of this app, so it can be animated and modified too.
+// Its drawings stay in "sources" and each face points to its piece, see skins.js
+async function writeRecipe({ name, kind, model, cubes, bones, emitters, animations }) {
+  const names = new Set();
+  const unique = (wanted) => {
+    let result = wanted;
+    for (let i = 2; names.has(result); i++) result = `${wanted}_${i}`;
+    names.add(result);
+    return result;
+  };
+  const textures = [...new Set(cubes.flatMap(({ faces }) => faces.map((face) => face.texture)))];
+  const densities = [];
+  const spec = {
+    name,
+    kind,
+    imported: true,
+    sources: textures.map(({ canvas, frames, count, frameTime, width, height }) => ({ image: (frames?.canvas || canvas).toDataURL('image/png'), width, height, count, frameTime, sharp: Boolean(frames?.sharp) })),
+    materials: [],
+    bones: [...bones.values()].map(({ name: bone, parent, pivot, rotation }) => ({ name: bone, ...(parent ? { parent } : {}), pivot: pivot.map(round), ...(rotation.some(Boolean) ? { rotation: rotation.map(round) } : {}) })),
+    cubes: cubes.map(({ element, cube, faces }) => {
+      const turned = cube.rotation.some(Boolean);
+      return {
+        name: unique(String(element.name || 'cube')),
+        ...(cube.bone ? { bone: cube.bone } : {}),
+        from: cube.from.map(round),
+        to: cube.to.map(round),
+        ...(turned ? { rotation: cube.rotation.map(round), origin: cube.origin.map(round) } : {}),
+        ...(Number(element.light_emission) ? { light: Number(element.light_emission) } : {}),
+        skin: Object.fromEntries(faces.map(({ side, texture, uvs, finish }) => {
+          const { right, axis } = SIDES[side];
+          const units = cube.to[right[0]] - cube.from[right[0]];
+          const pixels = Math.abs(uvs[1][0] - uvs[0][0]) * texture.canvas.width + Math.abs(uvs[1][1] - uvs[0][1]) * texture.canvas.height;
+          if (axis !== 1 && units > 0 && pixels) densities.push((pixels / units) * 16);
+          return [side, { t: textures.indexOf(texture), uv: [uvs[0], uvs[1], uvs[3]].flatMap(([u, v]) => [round(u * texture.width), round(v * texture.height)]), ...(finish === 'solid' ? {} : { finish }) }];
+        })),
+      };
+    }),
+    ...(model.display && Object.keys(model.display).length ? { display: model.display } : {}),
+    ...(animations.length ? { animations: animations.map(({ tracks, ...animation }) => ({ ...animation, tracks: [...tracks] })) } : {}),
+    ...(emitters.length ? {
+      particles: emitters.map(({ type, bone, offset, point, spread, amount, speed, every, when, color, size }) => ({
+        particle: type,
+        ...(bone ? { bone } : {}),
+        at: (bone ? offset.map((v, k) => v * 16 + bones.get(bone).pivot[k]) : point.map((v) => v * 16)).map(round),
+        spread: spread.map((v) => round(v * 16)),
+        amount,
+        speed,
+        every,
+        when,
+        ...(type === 'dust' ? { color, size } : {}),
+      })),
+    } : {}),
+  };
+  const usual = densities.sort((a, b) => a - b)[Math.floor(densities.length / 2)] || 16;
+  spec.density = [16, 32, 64].sort((a, b) => Math.abs(a - usual) - Math.abs(b - usual))[0];
+  await loadSources(spec);
+  findColors(spec);
+  return spec;
 }
 
 // files: what was dropped, because old models keep their textures in other files
@@ -241,7 +312,9 @@ export async function openBlockbench(file, files) {
   };
 
   const faces = [];
+  const read = [];
   let cubes = 0;
+  let meshes = 0;
   for (const element of model.elements) {
     const type = element.type || 'cube';
     if (element.visibility === false || !['cube', 'mesh'].includes(type)) continue;
@@ -257,10 +330,13 @@ export async function openBlockbench(file, files) {
       added = cubeFaces(element, cube, findTexture);
     }
     if (added.length) cubes++;
-    for (const face of added) {
+    const finished = added.map((face) => {
       const glow = Number(element.light_emission) > 0 || face.texture.glow;
-      faces.push({ ...face, canvas: face.texture.canvas, finish: glow ? 'glow' : face.texture.isClear(face.uvs) ? 'clear' : 'solid' });
-    }
+      return { ...face, canvas: face.texture.canvas, finish: glow ? 'glow' : face.texture.isClear(face.uvs) ? 'clear' : 'solid' };
+    });
+    faces.push(...finished);
+    if (type === 'mesh') meshes++;
+    else read.push({ element, cube, faces: finished });
   }
   if (!faces.length) throw new LocalizedError('error.bbmodelEmpty');
 
@@ -274,18 +350,25 @@ export async function openBlockbench(file, files) {
   const warnings = [];
   if (used.some((texture) => texture.missing)) warnings.push({ key: 'warn.bbmodelTexture' });
   if (unknown) warnings.push({ key: 'warn.molang' });
+  const lost = [];
+  if (model.elements.some((element) => element.visibility === false && ['cube', 'mesh'].includes(element.type || 'cube'))) lost.push('hidden');
+  if (model.elements.some((element) => ['locator', 'null_object', 'bounding_box', 'camera', 'armature'].includes(element.type))) lost.push('helpers');
+  if (list(model.animations).some((item) => item.animators?.effects?.keyframes?.length)) lost.push('effects');
+  const emitters = readStoredParticles(model, bones);
   const kind = java ? (model.textures?.[0]?.folder === 'block' ? 'block' : 'item') : 'entity';
   return {
     group,
     clips: buildClips(animations, bones, nodes),
     warnings,
+    // Free meshes cannot be described with cubes
+    recipe: meshes || read.length > MAX_IMPORTED_CUBES ? null : { ...await writeRecipe({ name, kind, model, cubes: read, bones, emitters, animations }), ...(lost.length ? { lost } : {}) },
     native: {
       json: JSON.stringify(model),
       kind,
       cubes,
       // The viewer and the pack only work with one animated texture
       frames: used.length === 1 ? used[0].frames : null,
-      emitters: readStoredParticles(model, bones),
+      emitters,
       animations: animations.map((item) => item.name),
       box: { min: box.min.toArray().map((v) => v * 16), max: box.max.toArray().map((v) => v * 16) },
       pack: kind === 'entity' || (used.length === 1 && !used[0].missing && Boolean(model.display?.thirdperson_righthand?.scale)),

@@ -33,9 +33,11 @@ export async function buildZip(entries, folder) {
   return zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } });
 }
 
-// The Blockbench model to open, if there is not another 3D model. A pack can have several copies: the first folder wins
+// The Blockbench models to open, if there is not another 3D model. A pack has more copies for the plugins: only the first folder counts
 export function findBlockbench(files) {
-  if (files.some((file) => MODEL_EXTS.includes(extOf(file.name)))) return null;
+  if (files.some((file) => MODEL_EXTS.includes(extOf(file.name)))) return [];
+  const models = files.filter((file) => extOf(file.name) === 'bbmodel');
   const depth = (file) => file.name.split('/').length;
-  return files.filter((file) => extOf(file.name) === 'bbmodel').sort((a, b) => depth(a) - depth(b))[0] || null;
+  const first = Math.min(...models.map(depth));
+  return models.filter((file) => depth(file) === first);
 }

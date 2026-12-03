@@ -9,6 +9,7 @@ const MINECRAFT_PROMPT = path.resolve(import.meta.dirname, 'src/parts/prompt-min
 const ANIMATION_PROMPT = path.resolve(import.meta.dirname, 'src/parts/prompt-animation.md');
 const MOTION_PROMPT = path.resolve(import.meta.dirname, 'src/parts/prompt-texture-motion.md');
 const PARTICLES_PROMPT = path.resolve(import.meta.dirname, 'src/parts/prompt-particles.md');
+const IMPORTED_PROMPT = path.resolve(import.meta.dirname, 'src/parts/prompt-imported.md');
 const MODELS = ['opus', 'sonnet'];
 const IMAGE = /^data:(image\/(?:jpeg|png|webp));base64,([a-z0-9+/=]+)$/i;
 const MAX_BODY = 40 * 1024 * 1024;
@@ -69,6 +70,9 @@ Differences with the references that come from this style are intended, not mist
 
 const textBlock = (text) => ({ type: 'text', text });
 
+// Models opened from a file: Claude answers only with the changes
+const importedBlock = () => textBlock(fs.readFileSync(IMPORTED_PROMPT, 'utf8'));
+
 function buildMessage({ images, notes, triangles, detailed, style, kind, cubes, pixels, motion, particles, review, spec, render, problems }) {
   if (!Array.isArray(images) || images.length > MAX_IMAGES || (!images.length && !spec && !notes)) throw new Error('images');
   const content = [];
@@ -83,6 +87,8 @@ function buildMessage({ images, notes, triangles, detailed, style, kind, cubes, 
     }
     if (Array.isArray(problems) && problems.length) content.push(textBlock(`The program reported these errors, fix them:\n${problems.slice(0, 30).join('\n')}`));
   }
+  const imported = style === 'minecraft' && spec?.imported;
+  if (imported) content.push(importedBlock());
   if (style === 'minecraft') {
     const kinds = { item: 'It is an "item".', block: 'It is a "block".', entity: 'It is an "entity".' };
     content.push(textBlock(`${Object.hasOwn(kinds, kind) ? kinds[kind] : 'Choose the "kind" that fits the object.'} Use at most ${Math.round(Number(cubes)) || 60} cubes, copies included, and only as many as the design needs. Texture resolution: ${Number(pixels) || 16}x (${(Number(pixels) || 16) / 16} texture pixels per unit). ${motion ? 'The texture can be animated: use "textureAnimation" if it fits.' : 'The texture is not animated: do not add "textureAnimation", but keep it if the current model has it.'}`));
@@ -91,6 +97,7 @@ function buildMessage({ images, notes, triangles, detailed, style, kind, cubes, 
   if (Object.hasOwn(STYLES, style)) content.push(textBlock(STYLES[style]));
   if (notes) content.push(textBlock(`${spec && !review ? 'Change requested by the user' : 'Instructions from the user'}:\n${String(notes).slice(0, 4000)}`));
   if (!spec) content.push(textBlock(`${images.length ? '' : 'There are no reference images: design the object yourself from the instructions, with real-life proportions and construction. '}Build the model. Reply with the JSON only.`));
+  else if (imported) content.push(textBlock('Apply the requested change. Reply only with the JSON of what changes.'));
   else if (notes && !review) content.push(textBlock('Apply the requested change and keep everything else. Reply with the complete updated JSON only.'));
   else {
     content.push(textBlock('Compare the render with the references and the instructions (without references, with how the object looks in real life), view by view: proportions, position, angle, missing or floating parts, colors, stripe direction. Fix every difference and keep what is already right. Reply with the complete corrected JSON only.'));
@@ -105,7 +112,7 @@ const particlesBlock = (field) => textBlock(`You can also add or change the fiel
 
 const ANIMATION_SETS = { basic: 'idle and walk', full: 'idle, walk, attack, hurt and death' };
 
-function buildAnimationMessage({ spec, render, poses, animations, particles, notes, review, problems }) {
+function buildAnimationMessage({ spec, render, poses, animations, missing, particles, notes, review, problems }) {
   if (!Array.isArray(spec?.cubes)) throw new Error('spec');
   const content = [
     textBlock(`Model:\n${JSON.stringify(spec)}`),
@@ -119,13 +126,16 @@ function buildAnimationMessage({ spec, render, poses, animations, particles, not
     );
   }
   if (Array.isArray(problems) && problems.length) content.push(textBlock(`The program reported these errors, fix them:\n${problems.slice(0, 30).join('\n')}`));
+  if (spec.imported) content.push(importedBlock());
   const wanted = ANIMATION_SETS[Object.hasOwn(ANIMATION_SETS, animations) ? animations : 'basic'];
   if (review) content.push(textBlock('Check the poses of every animation: parts that separate or cut through others, feet under the ground or floating, wrong directions, stiff or exaggerated movement. Fix every mistake and keep what is already right.'));
+  else if (spec.imported && !notes) content.push(textBlock(`Create only these animations, and leave the ones it already has as they are: ${(Array.isArray(missing) ? missing : []).filter((name) => ANIMATION_SETS.full.includes(name)).join(', ')}. Adapt them to this character.`));
   else if (spec.animations) content.push(textBlock('Apply the change requested by the user to the current animations, or add the ones requested, and keep the others as they are.'));
   else content.push(textBlock(`Create these animations: ${wanted}. Adapt them to this character, and add others only if the user names them.`));
   if (notes) content.push(textBlock(`${spec.animations && !review ? 'Change requested by the user' : 'What the user wrote about this character'}:\n${String(notes).slice(0, 4000)}`));
   if (particles && !review) content.push(particlesBlock('animations'));
-  content.push(textBlock(`Reply with {"animations":[...]} only, with every animation complete.${particles && !review && spec.animations ? ' If the user only asks for particles, reply with {"particles":[...]} only.' : ''}`));
+  if (spec.imported) content.push(textBlock(`Reply with {"animations":[...]} only, with the new or changed animations, each one complete.${particles && !review ? ' If the user only asks for particles, reply with {"particles":[...]} only.' : ''}`));
+  else content.push(textBlock(`Reply with {"animations":[...]} only, with every animation complete.${particles && !review && spec.animations ? ' If the user only asks for particles, reply with {"particles":[...]} only.' : ''}`));
   return { type: 'user', message: { role: 'user', content } };
 }
 
@@ -136,6 +146,7 @@ function buildMotionMessage({ spec, render, particles, notes }) {
     textBlock('Render of the model. Top row: front, back, seen from +X. Bottom row: seen from -X, from above, from below.'),
     imageBlock(render),
   ];
+  if (spec.imported) content.push(importedBlock());
   if (notes) content.push(textBlock(`What the user asks for:\n${String(notes).slice(0, 4000)}`));
   if (particles) content.push(particlesBlock('textureAnimation'));
   content.push(textBlock(`${spec.textureAnimation ? 'Improve its current "textureAnimation" with what the user asks for' : 'Animate its texture'}. Reply with {"textureAnimation":{...}} only.${particles ? ' If the user only asks for particles, reply with {"particles":[...]} only.' : ''}`));

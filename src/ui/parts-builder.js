@@ -1,12 +1,18 @@
+import { contentHash, getModel, saveModel } from '../history.js';
 import { t } from '../i18n.js';
 import { $, formatInt } from '../utils.js';
+import { openBlockbench } from '../parts/bbmodel.js';
 import { buildModel, disposeModel, exportModel, parseSpec } from '../parts/build.js';
+import { applyChanges, describeImported, parseChanges } from '../parts/imported.js';
 import { buildMinecraft, isMinecraft } from '../parts/minecraft.js';
 import { parseExtras } from '../parts/particles.js';
-import { renderPoses, renderSheet } from '../parts/render.js';
+import { renderPoses, renderSheet, renderThumb } from '../parts/render.js';
+import { loadSources } from '../parts/skins.js';
 
+// Where the last model was kept before the list of models, and still is when the browser cannot save that list
 const SPEC_KEY = 'atr-parts-spec';
 const PHOTOS_KEY = 'atr-parts-photos';
+const CURRENT_KEY = 'atr-parts-current';
 const OPTIONS_KEY = 'atr-parts-options';
 const MAX_IMAGES = 6;
 const MAX_IMAGE_SIDE = 1568;
@@ -14,7 +20,7 @@ const MIN_TRIANGLES = 300;
 const MAX_TRIANGLES = 100000;
 const imageIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 16l4.5-4.5L12 15l3-3 5 5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="15.5" cy="9" r="1.4" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
 // Claude Code runs on this computer, behind the Vite server: the published web cannot reach it
-const LOCAL_APP = import.meta.env.DEV && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+export const LOCAL_APP = import.meta.env.DEV && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 
 const CHOICES = {
   triangles: ['2000', '5000', '15000', '40000'],
@@ -85,7 +91,24 @@ async function toPixels(dataUrl) {
   return context.getImageData(0, 0, canvas.width, canvas.height);
 }
 
-const nativeOf = ({ bbmodel, kind, cubes, frames, emitters, animations, box }) => ({ json: bbmodel, pack: true, kind, cubes, frames, emitters, animations, box });
+const ANIMATION_SETS = { basic: ['idle', 'walk'], full: ['idle', 'walk', 'attack', 'hurt', 'death'] };
+// Changes of an imported model need room for a few new cubes
+const EXTRA_CUBES = 40;
+
+const isSpec = (value) => Array.isArray(value?.cubes || value?.parts) && Array.isArray(value?.materials);
+
+// What the list of models shows
+export const describeNative = (native) => ({
+  kind: native.kind,
+  count: native.cubes,
+  animations: native.animations.length,
+  particles: native.emitters.length,
+  moving: Boolean(native.frames),
+  pack: native.pack,
+  hash: contentHash(native.json),
+});
+
+const nativeOf = ({ bbmodel, pack, kind, cubes, frames, emitters, animations, box }) => ({ json: bbmodel, pack, kind, cubes, frames, emitters, animations, box });
 
 class PartsError extends Error {
   constructor(code, message = '') {
@@ -112,14 +135,20 @@ export function createPartsBuilder({ onModelGenerated }) {
   const generateBtn = $('pb-generate');
 
   const options = { ...DEFAULTS };
-  const stored = read(OPTIONS_KEY) || {};
-  for (const key of Object.keys(DEFAULTS)) {
-    if (CHOICES[key].includes(stored[key]) || (key === 'triangles' && Number(stored[key]) >= MIN_TRIANGLES)) options[key] = stored[key];
-  }
+  const useOptions = (values) => {
+    for (const key of Object.keys(DEFAULTS)) {
+      if (CHOICES[key].includes(values?.[key]) || (key === 'triangles' && Number(values?.[key]) >= MIN_TRIANGLES)) options[key] = values[key];
+    }
+  };
+  useOptions(read(OPTIONS_KEY));
 
   let images = [];
   let spec = read(SPEC_KEY);
-  if (!Array.isArray(spec?.cubes || spec?.parts) || !Array.isArray(spec?.materials)) spec = null;
+  if (!isSpec(spec)) spec = null;
+  // Its place in the list of models
+  let currentId = null;
+  // The open model cannot be described with cubes, so Claude cannot change it
+  let fixed = false;
   // References of the current model: its textures can contain pieces of them
   let photos = (spec && read(PHOTOS_KEY)) || [];
   let built = 0;
@@ -134,7 +163,7 @@ export function createPartsBuilder({ onModelGenerated }) {
     shading: options.shading,
   });
 
-  const isMob = () => isMinecraft(spec) && (['auto', 'entity'].includes(options.kind) && (options.kind === 'entity' || spec.kind === 'entity'));
+  const isMob = () => isMinecraft(spec) && (options.kind === 'auto' || spec.imported ? spec.kind === 'entity' : options.kind === 'entity');
 
   function render() {
     const busy = Boolean(job);
@@ -153,17 +182,22 @@ export function createPartsBuilder({ onModelGenerated }) {
     trianglesInput.disabled = notes.disabled = busy;
     dropZone.classList.toggle('disabled', busy);
 
-    applyBtn.hidden = modifyBtn.hidden = !spec;
+    modifyBtn.hidden = !spec;
+    applyBtn.hidden = !spec || Boolean(spec.imported);
     applyBtn.disabled = busy;
     animateBtn.hidden = !isMinecraft(spec);
     animateBtn.disabled = busy || !available;
     modifyBtn.disabled = busy || !available || !notes.value.trim();
     generateBtn.disabled = busy || !available || (!images.length && !notes.value.trim());
 
-    current.hidden = !spec;
+    current.hidden = !spec && !fixed;
+    if (fixed) current.textContent = t('parts.fixed');
     if (spec) {
       const name = String(spec.name || 'model');
-      if (isMinecraft(spec)) current.textContent = t('parts.currentCubes', { name, cubes: built || spec.cubes.length });
+      if (isMinecraft(spec)) {
+        const lost = (spec.lost || []).map((item) => t(`parts.lost.${item}`)).join(', ');
+        current.textContent = t('parts.currentCubes', { name, cubes: built || spec.cubes.length }) + (lost ? ` ${t('parts.lost', { list: lost })}` : '');
+      }
       else current.textContent = built
         ? t('parts.currentBuilt', { name, parts: spec.parts.length, triangles: formatInt(built) })
         : t('parts.current', { name, parts: spec.parts.length });
@@ -253,7 +287,7 @@ export function createPartsBuilder({ onModelGenerated }) {
   }
 
   function describe(error) {
-    const known = ['missing', 'timeout', 'busy', 'answer', 'closed'];
+    const known = ['complete', 'missing', 'timeout', 'busy', 'answer', 'closed'];
     if (known.includes(error.code)) return t(`parts.error.${error.code}`);
     return t('parts.error.other', { message: error.message || error.code || String(error) });
   }
@@ -261,12 +295,85 @@ export function createPartsBuilder({ onModelGenerated }) {
   // Lets the browser show the last message before a heavy synchronous step
   const paint = () => new Promise((resolve) => { setTimeout(resolve, 30); });
 
+  const cubesLimit = (candidate) => (candidate.imported ? Math.max(Number(options.cubes), candidate.cubes.length + EXTRA_CUBES) : Number(options.cubes));
+  // The animations of the author are not mistakes to fix
+  const ownProblems = (candidate, problems, mine = () => false) => (candidate.imported
+    ? problems.filter((text) => !text.startsWith('animation ') || mine(text.slice(10).split(/[:,]/)[0]))
+    : problems);
+  const textOf = (candidate) => (candidate.imported ? describeImported(candidate) : candidate);
+
   function checkedBuild(candidate, pixels) {
     const result = isMinecraft(candidate)
-      ? buildMinecraft(candidate, { kind: options.kind, cubes: Number(options.cubes), pixels: Number(options.pixels), still: options.motion === 'off', particles: options.particles === 'on' })
+      ? candidate.imported ? buildMinecraft(candidate, { kind: 'auto', cubes: cubesLimit(candidate), pixels: candidate.density }) : buildMinecraft(candidate, { kind: options.kind, cubes: Number(options.cubes), pixels: Number(options.pixels), still: options.motion === 'off', particles: options.particles === 'on' })
       : buildModel(candidate, { ...buildOptions(), photos: pixels });
     if (!result.triangles) throw new PartsError('answer');
     return result;
+  }
+
+  // Adds the current model to the list, or updates it
+  async function keep(result, native, file, id) {
+    const item = {
+      name: String(spec.name || 'model'),
+      ...(native ? describeNative(native) : { kind: 'mesh', count: result.triangles, animations: 0, particles: 0, moving: false, pack: false, hash: '' }),
+      opened: false,
+      thumb: renderThumb(result.group),
+    };
+    try {
+      currentId = await saveModel(item, { spec, photos, options: { ...options }, ...(native ? { json: native.json } : { glb: file }) }, id || undefined);
+      localStorage.setItem(CURRENT_KEY, currentId);
+      localStorage.removeItem(SPEC_KEY);
+      localStorage.removeItem(PHOTOS_KEY);
+    } catch (error) {
+      console.error(error);
+      currentId = null;
+      save(SPEC_KEY, spec);
+      save(PHOTOS_KEY, photos);
+    }
+  }
+
+  // The model that was just opened is the one that Animate and Modify change.
+  // data: what history.js keeps; recipe: the one of its file, if it was not made here
+  function setCurrent(id, data, recipe, { name, count = 0 } = {}) {
+    if (job) return;
+    spec = isSpec(data.spec) ? data.spec : recipe && { ...recipe, name: name || recipe.name };
+    fixed = !spec;
+    photos = data.photos || [];
+    currentId = id;
+    built = count;
+    if (data.options) useOptions(data.options);
+    else if (spec) options.style = 'minecraft';
+    save(OPTIONS_KEY, options);
+    if (id) localStorage.setItem(CURRENT_KEY, id);
+    localStorage.removeItem(SPEC_KEY);
+    localStorage.removeItem(PHOTOS_KEY);
+    render();
+  }
+
+  // Continues with the last model. The one saved by older versions goes to the list first
+  async function restore() {
+    const old = spec;
+    if (old) {
+      const pixels = await Promise.all(photos.map(toPixels));
+      await loadSources(old);
+      const result = checkedBuild(old, pixels);
+      try {
+        const file = await exportModel(result.group, result.clips);
+        if (spec === old && !job && !currentId) await keep(result, result.bbmodel ? nativeOf(result) : null, file);
+      } finally {
+        disposeModel(result.group);
+      }
+      return;
+    }
+    const id = localStorage.getItem(CURRENT_KEY);
+    const saved = id && await getModel(id);
+    if (!saved) return;
+    let recipe = null;
+    if (!saved.data.spec && saved.data.json) {
+      const opened = await openBlockbench({ name: `${saved.item.name}.bbmodel`, bytes: new TextEncoder().encode(saved.data.json) }, []);
+      disposeModel(opened.group);
+      recipe = opened.recipe;
+    }
+    if (!spec && !fixed && !currentId) setCurrent(id, saved.data, recipe, saved.item);
   }
 
   // mode: "animate" only writes the animations of the current mob,
@@ -294,6 +401,7 @@ export function createPartsBuilder({ onModelGenerated }) {
     let warning = '';
     try {
       let candidate = spec;
+      if (mode !== 'new') await loadSources(spec);
       let references = photos;
       if (mode !== 'apply') {
         const added = await Promise.all(images.map(toDataUrl));
@@ -317,10 +425,11 @@ export function createPartsBuilder({ onModelGenerated }) {
         };
         const ask = async (extra, thinking, writing, params) => {
           setStage(thinking, params);
-          let answer = await askClaude({ ...request, ...extra }, controller.signal, (parts) => setStage(writing, { ...params, parts }));
+          const changes = Boolean(extra.spec?.imported);
+          let answer = await askClaude({ ...request, ...extra }, controller.signal, (parts) => setStage(writing, { ...params, parts }), changes ? (text) => applyChanges(spec, parseChanges(text)) : parseSpec);
           // A change of the cubes keeps the movements, unless it is another model
           for (const field of ['animations', 'textureAnimation', 'particles']) {
-            if (extra.spec?.[field] && !answer[field]) answer = { ...answer, [field]: extra.spec[field] };
+            if (!changes && extra.spec?.[field] && !answer[field]) answer = { ...answer, [field]: extra.spec[field] };
           }
           setStage('parts.stage.building');
           await paint();
@@ -334,18 +443,23 @@ export function createPartsBuilder({ onModelGenerated }) {
         // Movements are written apart, over the finished model, so they never change its cubes
         const animate = async () => {
           const changing = mode === 'animate' && request.notes && candidate.animations;
-          const base = { task: 'animate', model: options.model, animations: options.animations, particles: request.particles, notes: request.notes };
+          const { imported } = candidate;
+          const wanted = ANIMATION_SETS[options.animations] || ANIMATION_SETS.basic;
+          const missing = wanted.filter((name) => !(candidate.animations || []).some((item) => item.name.toLowerCase().includes(name)));
+          if (imported && !request.notes && !missing.length) throw new PartsError('complete');
+          const base = { task: 'animate', model: options.model, animations: options.animations, missing, particles: request.particles, notes: request.notes };
           const still = checkedBuild({ ...candidate, animations: undefined }, pixels);
           const sheet = renderSheet(still.group);
           disposeModel(still.group);
           const write = async (extra, stage) => {
             setStage(stage, { parts: 0 });
-            const extras = await askClaude({ ...base, render: sheet, ...extra }, controller.signal, (parts) => setStage(stage, { parts }), (text) => parseExtras(text, 'animations'));
+            const extras = await askClaude({ ...base, render: sheet, ...extra }, controller.signal, (parts) => setStage(stage, { parts }), (text) => (imported ? parseChanges(text) : parseExtras(text, 'animations')));
             setStage('parts.stage.building');
             await paint();
-            const answer = { ...candidate, ...extras };
+            const answer = imported ? applyChanges(candidate, extras, ['animations', 'removeAnimations', 'particles']) : { ...candidate, ...extras };
             const next = checkedBuild(answer, pixels);
-            if (!next.clips.length && !(extras.particles && !extras.animations)) {
+            const added = (extras.animations || []).filter((item) => next.animations.includes(item.name));
+            if (imported ? extras.animations?.length && !added.length : !next.clips.length && !(extras.particles && !extras.animations)) {
               disposeModel(next.group);
               throw new PartsError('answer');
             }
@@ -354,10 +468,12 @@ export function createPartsBuilder({ onModelGenerated }) {
             candidate = answer;
             return extras;
           };
-          const first = await write({ spec: { ...candidate, animations: changing ? candidate.animations : undefined } }, 'parts.stage.animating');
-          if (options.reviews === '0' || !first.animations) return;
+          const first = await write({ spec: imported ? textOf(candidate) : { ...candidate, animations: changing ? candidate.animations : undefined } }, 'parts.stage.animating');
+          if (options.reviews === '0' || !first.animations?.length) return;
+          // Only its own animations are reviewed, not the ones of the author
+          const mine = (name) => !imported || first.animations.some((item) => item.name === name);
           try {
-            await write({ review: true, spec: candidate, poses: renderPoses(result.group, result.clips), problems: result.problems }, 'parts.stage.animationReview');
+            await write({ review: true, spec: { ...textOf(candidate), animations: candidate.animations.filter((item) => mine(item.name)) }, poses: renderPoses(result.group, result.clips.filter((clip) => mine(clip.name))), problems: ownProblems(candidate, result.problems, mine) }, 'parts.stage.animationReview');
           } catch (error) {
             if (controller.signal.aborted) throw error;
             warning = t('parts.reviewFailed', { message: describe(error) });
@@ -369,11 +485,11 @@ export function createPartsBuilder({ onModelGenerated }) {
           const sheet = renderSheet(before.group);
           disposeModel(before.group);
           setStage('parts.stage.textureMotion');
-          const body = { task: 'texture', model: options.model, particles: request.particles, notes: request.notes, spec: candidate, render: sheet };
-          const extras = await askClaude(body, controller.signal, () => {}, (text) => parseExtras(text, 'textureAnimation'));
+          const body = { task: 'texture', model: options.model, particles: request.particles, notes: request.notes, spec: textOf(candidate), render: sheet };
+          const extras = await askClaude(body, controller.signal, () => {}, (text) => (candidate.imported ? parseChanges(text) : parseExtras(text, 'textureAnimation')));
           setStage('parts.stage.building');
           await paint();
-          candidate = { ...candidate, ...extras };
+          candidate = candidate.imported ? applyChanges(candidate, extras, ['textureAnimation', 'particles']) : { ...candidate, ...extras };
           result = checkedBuild(candidate, pixels);
           if (!result.frames && !result.emitters.length) throw new PartsError('answer');
         };
@@ -388,7 +504,7 @@ export function createPartsBuilder({ onModelGenerated }) {
           const before = checkedBuild(spec, pixels);
           const sheet = renderSheet(before.group);
           disposeModel(before.group);
-          let extra = { spec, render: sheet, problems: before.problems };
+          let extra = { spec: textOf(spec), render: sheet, problems: ownProblems(spec, before.problems), ...(spec.imported ? { kind: spec.kind, pixels: spec.density, cubes: cubesLimit(spec) } : {}) };
           // Cubes and meshes are described differently: the other kind is built again, using the current model as reference
           if (isMinecraft(spec) !== (options.style === 'minecraft')) {
             references = [...references.slice(0, MAX_IMAGES - 1), sheet];
@@ -425,14 +541,16 @@ export function createPartsBuilder({ onModelGenerated }) {
 
       const file = await exportModel(result.group, result.clips);
       spec = candidate;
+      fixed = false;
       built = result.cubes || result.triangles;
       photos = references;
-      save(SPEC_KEY, spec);
-      save(PHOTOS_KEY, photos);
+      const native = result.bbmodel ? nativeOf(result) : null;
+      // Other options for the same recipe are not another model
+      await keep(result, native, file, mode === 'apply' ? currentId : null);
       if (mode === 'modify' || mode === 'animate') notes.value = '';
       progress.textContent = warning;
       if (!warning) modal.hidden = true;
-      await onModelGenerated(file, result.bbmodel ? nativeOf(result) : null);
+      await onModelGenerated(file, native);
     } catch (error) {
       if (controller.signal.aborted) progress.textContent = t('parts.cancelled');
       else {
@@ -517,11 +635,13 @@ export function createPartsBuilder({ onModelGenerated }) {
     else modal.hidden = true;
   }
 
-  $('parts-open').addEventListener('click', () => {
+  function open() {
     modal.hidden = false;
     if (!job) progress.textContent = '';
+    render();
     checkStatus();
-  });
+  }
+  $('parts-open').addEventListener('click', open);
   $('pb-close').addEventListener('click', close);
   $('pb-cancel').addEventListener('click', close);
   // A click outside must not throw away minutes of work
@@ -533,5 +653,22 @@ export function createPartsBuilder({ onModelGenerated }) {
   generateBtn.addEventListener('click', () => run('new'));
 
   render();
-  return { refreshTranslations: render };
+  restore().catch((error) => console.error(error));
+  return {
+    open,
+    setCurrent,
+    canEdit: () => Boolean(spec),
+    rename(id, name) {
+      if (id !== currentId || !spec) return;
+      spec = { ...spec, name };
+      render();
+    },
+    forget(id) {
+      if (id !== currentId) return;
+      // It can still be changed while the page is open
+      currentId = null;
+      localStorage.removeItem(CURRENT_KEY);
+    },
+    refreshTranslations: render,
+  };
 }

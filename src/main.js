@@ -14,10 +14,13 @@ import { findPartFromHit, buildPartHighlightGeometry, filterMeshByRemovedParts }
 import { createDropdown } from './ui/dropdown.js';
 import { createColorPicker } from './ui/color-picker.js';
 import { createPhotoTo3D } from './ui/photo-to-3d.js';
-import { createPartsBuilder } from './ui/parts-builder.js';
+import { createModelLibrary } from './ui/model-library.js';
+import { LOCAL_APP, createPartsBuilder, describeNative } from './ui/parts-builder.js';
+import { findModel, getModel, saveModel } from './history.js';
 import { openBlockbench } from './parts/bbmodel.js';
 import { disposeModel, exportModel } from './parts/build.js';
 import { buildServerPack } from './parts/minecraft-pack.js';
+import { renderThumb } from './parts/render.js';
 import { writeMcmeta } from './parts/texture-motion.js';
 import { showGithubStars } from './ui/github-stars.js';
 import { containsModel, findBlockbench, readFiles, buildZip } from './files.js';
@@ -68,7 +71,16 @@ const ui = {
 const viewer = new Viewer($('viewer'));
 const sizeDropdown = createDropdown($('size-sel'));
 const partsBuilder = createPartsBuilder({
-  onModelGenerated: (file, native) => load([file], native),
+  onModelGenerated: (file, native) => load([file], { native }),
+});
+const library = createModelLibrary({
+  onOpen: ({ item, data }) => {
+    const name = item.name.replace(/[\\/:*?"<>|]+/g, '_');
+    const file = data.json ? new File([data.json], `${name}.bbmodel`) : new File([data.glb], `${name}.glb`);
+    return load([file], { saved: { item, data } });
+  },
+  onRename: partsBuilder.rename,
+  onDelete: partsBuilder.forget,
 });
 $('photo3d-open').hidden = !PHOTO3D_ENABLED;
 const photo3d = PHOTO3D_ENABLED ? createPhotoTo3D({
@@ -556,7 +568,29 @@ function setMode(mode) {
   renderViewerInfo();
 }
 
-async function load(list, native = null) {
+// Opens a .bbmodel, and keeps it in the list of models if it is new
+async function openNative(file, files, saved) {
+  const opened = await openBlockbench(file, files);
+  const info = describeNative(opened.native);
+  try {
+    saved ||= await findModel(info.hash);
+    if (!saved) {
+      const name = file.name.split('/').pop().replace(/\.bbmodel$/i, '');
+      const id = await saveModel({ name, ...info, opened: true, thumb: renderThumb(opened.group) }, { json: opened.native.json });
+      saved = await getModel(id);
+    }
+  } catch (error) {
+    // It can be used without being in the list
+    console.error(error);
+  }
+  return { opened, saved };
+}
+
+// native: the model was just built by partsBuilder. saved: it comes from the list of models
+async function load(list, { native = null, saved = null } = {}) {
+  let several = false;
+  // Blockbench was chosen by the previous model, not by the person
+  if (state.native && !native && state.format === 'bbmodel') state.format = 'fbx';
   state.native = native;
   if (native) state.format = 'bbmodel';
   renderFormat();
@@ -568,10 +602,14 @@ async function load(list, native = null) {
   try {
     setStatus('status.reading');
     let files = await readFiles(list);
-    const blockbench = !native && findBlockbench(files);
+    const [blockbench, ...others] = native ? [] : findBlockbench(files);
     const warnings = [];
     if (blockbench) {
-      const opened = await openBlockbench(blockbench, files);
+      for (const other of others) disposeModel((await openNative(other, files)).opened.group);
+      several = others.length > 0;
+      const result = await openNative(blockbench, files, saved);
+      const { opened } = result;
+      partsBuilder.setCurrent(result.saved?.item.id || null, result.saved?.data || {}, opened.recipe, result.saved?.item || { count: opened.native.cubes });
       files = await readFiles([await exportModel(opened.group, opened.clips)]);
       disposeModel(opened.group);
       warnings.push(...opened.warnings);
@@ -579,7 +617,7 @@ async function load(list, native = null) {
       state.native = native;
       state.format = 'bbmodel';
       renderFormat();
-    }
+    } else if (saved) partsBuilder.setCurrent(saved.item.id, saved.data, null, saved.item);
     state.input?.dispose?.();
     textureStore.reset();
     state.removedMeshes.clear();
@@ -615,6 +653,7 @@ async function load(list, native = null) {
     viewer.paused = false;
     renderAnimations();
     setBusy(getActiveMeshes().length === 0);
+    if (several) library.open();
   } catch (error) {
     console.error(error);
     state.result = null;
@@ -712,7 +751,7 @@ async function downloadAll(result) {
 async function downloadModel(result) {
   if (state.format === 'bbmodel') {
     setStatus('status.creatingZip');
-    const { id, entries } = await buildServerPack(state.native, result.baseName, getLanguage());
+    const { id, entries } = await buildServerPack([{ name: result.baseName, native: state.native }], getLanguage());
     download(await buildZip(entries, id), `${id}_minecraft.zip`);
     return;
   }
@@ -749,6 +788,7 @@ function renderFormat() {
   ui.downloadModel.hidden = !model;
   $('voxel-opts').hidden = state.format !== 'bbmodel' || Boolean(state.native);
   $('native-info').hidden = state.format !== 'bbmodel' || !state.native;
+  $('native-edit').hidden = $('native-info').hidden || !LOCAL_APP || !partsBuilder.canEdit();
   if (state.native) $('native-info').innerHTML = t('voxel.native', { count: formatInt(state.native.cubes) });
 }
 
@@ -903,6 +943,7 @@ for (const button of $('lang').querySelectorAll('button')) {
   button.onclick = () => setLanguage(button.dataset.lang);
 }
 
+$('native-edit').onclick = partsBuilder.open;
 ui.downloadMain.onclick = () => run(downloadAll);
 ui.downloadModel.onclick = () => run(downloadModel);
 ui.downloadTextures.onclick = () => run(downloadTextures);
@@ -942,6 +983,7 @@ onLanguageChange(() => {
   renderFormat();
   sizeDropdown.render();
   partsBuilder.refreshTranslations();
+  library.refreshTranslations();
   photo3d?.refreshTranslations();
   renderViewerInfo();
   renderReduction();
