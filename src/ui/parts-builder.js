@@ -1,6 +1,7 @@
 import { contentHash, getModel, saveModel } from '../history.js';
 import { t } from '../i18n.js';
 import { $, formatInt } from '../utils.js';
+import { lockPage, showPage } from './pages.js';
 import { openBlockbench } from '../parts/bbmodel.js';
 import { buildModel, disposeModel, exportModel, parseSpec } from '../parts/build.js';
 import { applyChanges, describeImported, parseChanges } from '../parts/imported.js';
@@ -118,13 +119,12 @@ class PartsError extends Error {
 }
 
 export function createPartsBuilder({ onModelGenerated }) {
-  const modal = $('pb-modal');
+  const page = $('pb-page');
   const dropZone = $('pb-drop');
   const fileInput = $('pb-file');
   const thumbs = $('pb-thumbs');
   const notes = $('pb-notes');
   const trianglesInput = $('pb-triangles');
-  const styleHint = $('pb-style-hint');
   const status = $('pb-status');
   const current = $('pb-current');
   const progress = $('pb-progress');
@@ -153,7 +153,6 @@ export function createPartsBuilder({ onModelGenerated }) {
   let photos = (spec && read(PHOTOS_KEY)) || [];
   let built = 0;
   let available = null;
-  let version = '';
   let job = null;
 
   const buildOptions = () => ({
@@ -167,7 +166,7 @@ export function createPartsBuilder({ onModelGenerated }) {
 
   function render() {
     const busy = Boolean(job);
-    for (const group of modal.querySelectorAll('[data-option]')) {
+    for (const group of page.querySelectorAll('[data-option]')) {
       for (const button of group.children) {
         const on = button.dataset.value === options[group.dataset.option];
         button.classList.toggle('on', on);
@@ -175,10 +174,9 @@ export function createPartsBuilder({ onModelGenerated }) {
         button.disabled = busy;
       }
     }
-    for (const row of modal.querySelectorAll('[data-for]')) row.hidden = (row.dataset.for === 'minecraft') !== (options.style === 'minecraft');
+    for (const row of page.querySelectorAll('[data-for]')) row.hidden = (row.dataset.for === 'minecraft') !== (options.style === 'minecraft');
     $('pb-animations').hidden = options.style !== 'minecraft' || ['item', 'block'].includes(options.kind);
     if (document.activeElement !== trianglesInput) trianglesInput.value = options.triangles;
-    styleHint.textContent = t(`parts.styleHint.${options.style}`);
     trianglesInput.disabled = notes.disabled = busy;
     dropZone.classList.toggle('disabled', busy);
 
@@ -188,6 +186,7 @@ export function createPartsBuilder({ onModelGenerated }) {
     animateBtn.hidden = !isMinecraft(spec);
     animateBtn.disabled = busy || !available;
     modifyBtn.disabled = busy || !available || !notes.value.trim();
+    $('pb-cancel').hidden = !busy;
     generateBtn.disabled = busy || !available || (!images.length && !notes.value.trim());
 
     current.hidden = !spec && !fixed;
@@ -203,10 +202,10 @@ export function createPartsBuilder({ onModelGenerated }) {
         : t('parts.current', { name, parts: spec.parts.length });
     }
 
-    status.classList.toggle('online', available === true);
+    // Only when there is something to say
+    status.hidden = available === true;
     status.classList.toggle('offline', available === false);
-    if (available) status.textContent = t('parts.ready', { version });
-    else if (available === null) status.textContent = t('parts.checking');
+    if (available === null) status.textContent = t('parts.checking');
     else status.textContent = t(LOCAL_APP ? 'parts.missing' : 'parts.localOnly');
   }
 
@@ -248,7 +247,6 @@ export function createPartsBuilder({ onModelGenerated }) {
       const response = await fetch('/__parts/status', { method: 'POST' });
       const data = await response.json();
       available = Boolean(data.ok);
-      version = data.version || '';
     } catch {
       available = false;
     }
@@ -394,6 +392,7 @@ export function createPartsBuilder({ onModelGenerated }) {
     };
     const timer = setInterval(show, 500);
     bar.hidden = false;
+    lockPage(true);
     render();
     show();
 
@@ -549,7 +548,8 @@ export function createPartsBuilder({ onModelGenerated }) {
       await keep(result, native, file, mode === 'apply' ? currentId : null);
       if (mode === 'modify' || mode === 'animate') notes.value = '';
       progress.textContent = warning;
-      if (!warning) modal.hidden = true;
+      lockPage(false);
+      if (!warning) showPage();
       await onModelGenerated(file, native);
     } catch (error) {
       if (controller.signal.aborted) progress.textContent = t('parts.cancelled');
@@ -561,6 +561,7 @@ export function createPartsBuilder({ onModelGenerated }) {
       if (result) disposeModel(result.group);
       clearInterval(timer);
       bar.hidden = true;
+      lockPage(false);
       job = null;
       render();
     }
@@ -573,7 +574,7 @@ export function createPartsBuilder({ onModelGenerated }) {
     render();
   }
 
-  for (const group of modal.querySelectorAll('[data-option]')) {
+  for (const group of page.querySelectorAll('[data-option]')) {
     const key = group.dataset.option;
     group.replaceChildren(...CHOICES[key].map((value) => {
       const button = document.createElement('button');
@@ -615,9 +616,10 @@ export function createPartsBuilder({ onModelGenerated }) {
     addImages(fileInput.files);
     fileInput.value = '';
   });
-  // Drops inside the window are reference images, not models for the page behind
+  // Files dropped while this page is open are reference images, not models to open
   for (const name of ['dragenter', 'dragover', 'dragleave', 'drop']) {
-    modal.addEventListener(name, (event) => {
+    document.addEventListener(name, (event) => {
+      if (page.hidden) return;
       event.preventDefault();
       event.stopPropagation();
       dropZone.classList.toggle('over', name === 'dragenter' || name === 'dragover');
@@ -625,28 +627,19 @@ export function createPartsBuilder({ onModelGenerated }) {
     });
   }
   window.addEventListener('paste', (event) => {
-    if (modal.hidden || !event.clipboardData?.files.length) return;
+    if (page.hidden || !event.clipboardData?.files.length) return;
     event.preventDefault();
     addImages(event.clipboardData.files);
   });
 
-  function close() {
-    if (job) job.abort();
-    else modal.hidden = true;
-  }
-
   function open() {
-    modal.hidden = false;
+    if (!showPage('create')) return;
     if (!job) progress.textContent = '';
     render();
     checkStatus();
   }
   $('parts-open').addEventListener('click', open);
-  $('pb-close').addEventListener('click', close);
-  $('pb-cancel').addEventListener('click', close);
-  // A click outside must not throw away minutes of work
-  modal.addEventListener('click', (event) => { if (event.target === modal && !job) close(); });
-  window.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !modal.hidden && !job) close(); });
+  $('pb-cancel').addEventListener('click', () => job?.abort());
   applyBtn.addEventListener('click', () => run('apply'));
   animateBtn.addEventListener('click', () => run('animate'));
   modifyBtn.addEventListener('click', () => run('modify'));

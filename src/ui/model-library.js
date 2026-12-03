@@ -5,35 +5,43 @@ import { openBlockbench } from '../parts/bbmodel.js';
 import { disposeModel } from '../parts/build.js';
 import { buildServerPack, modelId } from '../parts/minecraft-pack.js';
 import { $, download, formatInt } from '../utils.js';
+import { showPage } from './pages.js';
 
 const trashIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const KINDS = ['item', 'block', 'entity', 'mesh'];
 const PACK_NAME_KEY = 'atr-pack-name';
 
 // Window with the models kept in this browser: open, rename, delete and join several in one Minecraft pack
 export function createModelLibrary({ onOpen, onRename, onDelete }) {
-  const modal = $('lib-modal');
   const grid = $('lib-grid');
   const packName = $('lib-pack-name');
   const packBtn = $('lib-pack');
   const allBtn = $('lib-all');
   const progress = $('lib-progress');
+  const search = $('lib-search');
 
   let items = [];
+  let kind = 'all';
   const selected = new Set();
   let busy = false;
 
   packName.value = localStorage.getItem(PACK_NAME_KEY) || '';
   packName.addEventListener('change', () => localStorage.setItem(PACK_NAME_KEY, packName.value.trim()));
 
-  const packable = () => items.filter((item) => item.pack);
+  const shown = () => {
+    const text = search.value.trim().toLowerCase();
+    return items.filter((item) => (kind === 'all' || item.kind === kind) && item.name.toLowerCase().includes(text));
+  };
+  const packable = () => shown().filter((item) => item.pack);
+  const allSelected = (list) => list.length > 0 && list.every((item) => selected.has(item.id));
 
   function renderFoot() {
-    const total = packable().length;
-    $('lib-foot').hidden = !total;
+    const list = packable();
+    $('lib-foot').hidden = !items.some((item) => item.pack);
     packBtn.textContent = t('library.pack', { count: selected.size });
     packBtn.disabled = busy || !selected.size;
-    allBtn.disabled = busy;
-    allBtn.textContent = t(total && selected.size === total ? 'library.none' : 'library.all');
+    allBtn.disabled = busy || !list.length;
+    allBtn.textContent = t(allSelected(list) ? 'library.none' : 'library.all');
   }
 
   function describe(item) {
@@ -54,7 +62,7 @@ export function createModelLibrary({ onOpen, onRename, onDelete }) {
     open.onclick = () => run(async () => {
       const saved = await getModel(item.id);
       if (!saved) return;
-      modal.hidden = true;
+      showPage();
       await onOpen(saved);
     });
 
@@ -107,9 +115,31 @@ export function createModelLibrary({ onOpen, onRename, onDelete }) {
     return card;
   }
 
+  // Only the kinds that have models
+  function renderKinds() {
+    const count = (value) => items.filter((item) => item.kind === value).length;
+    const kinds = KINDS.filter(count);
+    if (!kinds.includes(kind)) kind = 'all';
+    $('lib-filters').hidden = !items.length;
+    $('lib-kinds').replaceChildren(...['all', ...kinds].map((value) => {
+      const button = Object.assign(document.createElement('button'), { type: 'button', className: value === kind ? 'on' : '' });
+      button.setAttribute('aria-pressed', value === kind);
+      button.append(t(`library.filter.${value}`), Object.assign(document.createElement('span'), { className: 'count', textContent: value === 'all' ? items.length : count(value) }));
+      button.onclick = () => {
+        kind = value;
+        render();
+        $('lib-kinds').querySelector('.on').focus();
+      };
+      return button;
+    }));
+  }
+
   function render() {
-    grid.replaceChildren(...items.map(createCard));
-    $('lib-empty').hidden = items.length > 0;
+    renderKinds();
+    const list = shown();
+    grid.replaceChildren(...list.map(createCard));
+    $('lib-empty').hidden = list.length > 0;
+    $('lib-empty').textContent = t(items.length ? 'library.noResults' : 'library.empty');
     renderFoot();
   }
 
@@ -151,9 +181,8 @@ export function createModelLibrary({ onOpen, onRename, onDelete }) {
     progress.textContent = '';
   }
 
-  const close = () => { modal.hidden = true; };
   async function open() {
-    modal.hidden = false;
+    if (!showPage('library')) return;
     progress.textContent = '';
     await run(refresh);
   }
@@ -161,16 +190,15 @@ export function createModelLibrary({ onOpen, onRename, onDelete }) {
   packBtn.onclick = () => run(downloadPack);
   allBtn.onclick = () => {
     const all = packable();
-    if (selected.size === all.length) selected.clear();
-    else for (const item of all) selected.add(item.id);
+    const clear = allSelected(all);
+    for (const item of all) {
+      if (clear) selected.delete(item.id);
+      else selected.add(item.id);
+    }
     render();
   };
+  search.oninput = render;
   $('lib-open').onclick = open;
-  $('lib-close').onclick = close;
-  modal.addEventListener('click', (event) => { if (event.target === modal) close(); });
-  window.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !modal.hidden) close(); });
-  // Files dropped here are opened by the page behind
-  modal.addEventListener('drop', close);
 
   renderFoot();
   return { open, refreshTranslations: render };

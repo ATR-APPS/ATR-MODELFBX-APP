@@ -14,6 +14,7 @@ import { findPartFromHit, buildPartHighlightGeometry, filterMeshByRemovedParts }
 import { createDropdown } from './ui/dropdown.js';
 import { createColorPicker } from './ui/color-picker.js';
 import { createPhotoTo3D } from './ui/photo-to-3d.js';
+import { isPage, showPage } from './ui/pages.js';
 import { createModelLibrary } from './ui/model-library.js';
 import { LOCAL_APP, createPartsBuilder, describeNative } from './ui/parts-builder.js';
 import { findModel, getModel, saveModel } from './history.js';
@@ -44,7 +45,6 @@ const trashIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M
 const restoreIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 const ui = {
-  drop: $('drop'),
   fileInput: $('file'),
   pick: $('pick'),
   fileName: $('fname'),
@@ -409,6 +409,7 @@ function renderTextures({ images }) {
 }
 
 function updateTextureEstimates() {
+  renderOptSummary();
   if (!state.result) return;
   const job = ++estimateJob;
   const px = (w, h) => (w === h ? `${w} px` : `${w}×${h}`);
@@ -456,6 +457,7 @@ function updateTextureEstimates() {
 }
 
 async function updateReduction() {
+  renderOptSummary();
   const { result } = state;
   if (!result) return;
   const job = ++modelJob;
@@ -537,19 +539,32 @@ async function updateVoxels() {
 }
 
 function showLoadedLayout() {
-  $('panel-empty').hidden = true;
-  $('panel-body').hidden = false;
   $('empty').hidden = true;
+  ui.pick.hidden = false;
   $('viewer-tools').hidden = false;
   $('left-panel').hidden = false;
+  $('right-panel').hidden = false;
   $('work').classList.add('has-model');
-  $('file-chip').hidden = false;
-  $('drop-title').hidden = true;
-  $('formats').hidden = true;
-  document.querySelector('.drop-icon').classList.add('gone');
-  ui.pick.dataset.i18n = 'drop.change';
-  ui.pick.textContent = t('drop.change');
   viewer.resize();
+}
+
+function setTab(name) {
+  for (const button of $('panel-tabs').querySelectorAll('button')) {
+    const on = button.dataset.tab === name;
+    button.classList.toggle('on', on);
+    button.setAttribute('aria-selected', on);
+    $(`pane-${button.dataset.tab}`).hidden = !on;
+  }
+}
+
+// The options of the other tab that change what is downloaded
+function renderOptSummary() {
+  const size = textureOptions.mode === 'exact' ? `${textureOptions.width} × ${textureOptions.height}` : textureOptions.max;
+  $('opt-summary').hidden = state.format === 'bbmodel';
+  $('opt-summary-text').textContent = [
+    textureOptions.optimize ? t(textureOptions.mode === 'exact' ? 'optimize.exact' : 'optimize.max', { size }) : t('optimize.original'),
+    ...(state.reduce ? [t('optimize.polygons', { percent: Math.round(state.ratio * 100) })] : []),
+  ].join(' · ');
 }
 
 function setMode(mode) {
@@ -595,6 +610,7 @@ async function load(list, { native = null, saved = null } = {}) {
   if (native) state.format = 'bbmodel';
   renderFormat();
   showLoadedLayout();
+  setTab('export');
   ui.fileName.textContent = '…';
   viewer.resize();
   setBusy(true);
@@ -630,6 +646,7 @@ async function load(list, { native = null, saved = null } = {}) {
 
     state.input = await loadInput(files, { dracoPath: DRACO_PATH, onStatus: setStatus });
     ui.fileName.textContent = (blockbench?.name || state.input.mainName).split('/').pop();
+    ui.pick.title = ui.fileName.textContent;
 
     state.result = await buildExport(state.input, { imageTools, onStatus: setStatus });
     state.reduction = null;
@@ -788,7 +805,8 @@ function renderFormat() {
   ui.downloadModel.hidden = !model;
   $('voxel-opts').hidden = state.format !== 'bbmodel' || Boolean(state.native);
   $('native-info').hidden = state.format !== 'bbmodel' || !state.native;
-  $('native-edit').hidden = $('native-info').hidden || !LOCAL_APP || !partsBuilder.canEdit();
+  $('native-edit-group').hidden = !state.native || !LOCAL_APP || !partsBuilder.canEdit();
+  renderOptSummary();
   if (state.native) $('native-info').innerHTML = t('voxel.native', { count: formatInt(state.native.cubes) });
 }
 
@@ -809,8 +827,10 @@ function applyTextureOptions() {
 }
 
 function acceptFiles(files) {
-  if (containsModel(files)) load([...files]);
-  else alert(t('error.noModelSelected'));
+  if (containsModel(files)) {
+    showPage();
+    load([...files]);
+  } else alert(t('error.noModelSelected'));
 }
 
 async function loadFromUrl(url) {
@@ -944,16 +964,21 @@ for (const button of $('lang').querySelectorAll('button')) {
 }
 
 $('native-edit').onclick = partsBuilder.open;
+for (const button of $('panel-tabs').querySelectorAll('button')) button.onclick = () => setTab(button.dataset.tab);
+$('opt-change').onclick = () => setTab('optimize');
+$('start-file').onclick = () => ui.fileInput.click();
+$('start-create').onclick = partsBuilder.open;
+$('start-library').onclick = library.open;
+$('menu-file').onclick = () => ui.fileInput.click();
+for (const note of document.querySelectorAll('.start-note')) note.hidden = LOCAL_APP;
 ui.downloadMain.onclick = () => run(downloadAll);
 ui.downloadModel.onclick = () => run(downloadModel);
 ui.downloadTextures.onclick = () => run(downloadTextures);
 
-ui.pick.onclick = (event) => {
-  event.stopPropagation();
-  ui.fileInput.click();
-};
-ui.drop.onclick = (event) => {
-  if (!event.target.closest('button')) ui.fileInput.click();
+// From the other pages, the open file leads back to it
+ui.pick.onclick = () => {
+  if (isPage('work')) ui.fileInput.click();
+  else showPage();
 };
 ui.fileInput.onchange = () => {
   if (ui.fileInput.files.length) acceptFiles(ui.fileInput.files);
@@ -964,17 +989,17 @@ let dragDepth = 0;
 addEventListener('dragenter', (event) => {
   event.preventDefault();
   dragDepth++;
-  ui.drop.classList.add('over');
+  document.body.classList.add('dragging');
 });
 addEventListener('dragleave', () => {
   dragDepth = Math.max(0, dragDepth - 1);
-  if (!dragDepth) ui.drop.classList.remove('over');
+  if (!dragDepth) document.body.classList.remove('dragging');
 });
 addEventListener('dragover', (event) => event.preventDefault());
 addEventListener('drop', (event) => {
   event.preventDefault();
   dragDepth = 0;
-  ui.drop.classList.remove('over');
+  document.body.classList.remove('dragging');
   if (event.dataTransfer.files.length) acceptFiles(event.dataTransfer.files);
 });
 
@@ -1150,7 +1175,7 @@ canvasEl.addEventListener('pointerleave', () => {
 });
 
 window.addEventListener('keydown', (e) => {
-  if (e.target.matches('input, select, textarea')) return;
+  if (e.defaultPrevented || !isPage('work') || e.target.matches('input, select, textarea')) return;
   if (e.key === 'Escape' && state.mode !== 'orbit') {
     setMode('orbit');
     return;
@@ -1166,7 +1191,6 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-ui.pick.dataset.i18n = 'drop.pick';
 applyTranslations();
 sizeDropdown.render();
 renderLanguage();
