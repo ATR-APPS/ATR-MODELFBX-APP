@@ -2,7 +2,7 @@ import { t } from '../i18n.js';
 import { $ } from '../utils.js';
 
 // "Image to 3D", "My models" and "Place in the game" cover the work area, which stays behind as it was
-const PAGES = { create: ['pb-page', 'parts-open', 'parts.open'], library: ['lib-page', 'lib-open', 'library.title'], hold: ['hold-page', 'hold-open', 'hold.title'] };
+const PAGES = { create: ['pb-page', 'parts-open', 'parts.open'], library: ['lib-page', 'lib-open', 'library.title'], hold: ['hold-page', 'hold-open', 'hold.title'], gta: ['gta-page', 'gta-open', 'gta.title'] };
 
 let current = 'work';
 let locked = false;

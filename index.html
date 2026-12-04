@@ -87,6 +87,11 @@
             </section>
 
             <section class="group">
+              <h3 class="group-title">GTA V / FiveM</h3>
+              <button id="gta-open" type="button" class="btn btn-sm" data-i18n="gta.open"></button>
+            </section>
+
+            <section class="group">
               <h3 class="group-title" data-i18n="group.mode"></h3>
               <div id="mode-tabs" class="seg three" role="radiogroup">
                 <button type="button" data-mode="orbit" class="on" data-i18n="mode.orbit"></button>
@@ -346,6 +351,49 @@
       <div id="lib-foot" class="lib-foot" hidden>
         <button id="lib-all" type="button" class="btn"></button>
         <button id="lib-pack" type="button" class="btn primary"></button>
+      </div>
+    </footer>
+  </section>
+
+  <section id="gta-page" class="page" tabindex="-1" data-i18n-label="gta.title" hidden>
+    <div class="page-body hold-layout">
+      <div id="gta-view" class="hold-view">
+        <canvas id="gta-canvas"></canvas>
+        <p id="gta-tip" class="hold-tip"></p>
+      </div>
+      <div class="hold-side">
+        <section class="pb-card">
+          <h3 class="pb-card-title" data-i18n="gta.pose"></h3>
+          <div id="gta-poses" class="seg gta-grid" role="radiogroup" data-i18n-label="gta.pose"></div>
+          <h3 class="pb-card-title" data-i18n="gta.bone"></h3>
+          <div id="gta-bones" class="seg gta-grid pairs" role="radiogroup" data-i18n-label="gta.bone"></div>
+        </section>
+        <section class="pb-card">
+          <div id="gta-tools" class="seg three" role="radiogroup" data-i18n-label="hold.tools"></div>
+          <div id="gta-translation" class="hold-axes"></div>
+          <div id="gta-rotation" class="hold-axes"></div>
+          <div id="gta-size" class="hold-axes"></div>
+          <p id="gta-scale" class="pb-help"></p>
+        </section>
+        <section class="pb-card">
+          <h3 class="pb-card-title" data-i18n="gta.code"></h3>
+          <pre id="gta-code" class="gta-code" tabindex="0"></pre>
+          <button id="gta-copy" type="button" class="btn pb-generate" data-i18n="gta.copy"></button>
+        </section>
+        <section class="pb-card">
+          <button id="gta-ped" type="button" class="btn"></button>
+          <p class="pb-help" data-i18n="gta.pedHint"></p>
+          <input id="gta-ped-file" type="file" accept=".odr,.mesh" multiple hidden>
+          <input id="gta-ped-folder" type="file" webkitdirectory hidden>
+        </section>
+      </div>
+    </div>
+    <footer class="page-foot">
+      <p id="gta-status" class="p3d-progress" role="status"></p>
+      <div class="pb-actions">
+        <button id="gta-undo" type="button" class="btn" data-i18n="paint.undo"></button>
+        <button id="gta-auto" type="button" class="btn" data-i18n="hold.auto"></button>
+        <button id="gta-done" type="button" class="btn pb-generate" data-i18n="hold.done"></button>
       </div>
     </footer>
   </section>

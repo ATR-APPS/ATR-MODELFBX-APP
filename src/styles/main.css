@@ -632,12 +632,12 @@ body:has(.page:not([hidden])) .topbar { position: sticky; top: 0; }
   .pb-actions .pb-generate { flex-basis: 100%; }
 }
 #native-info { margin-bottom: 14px; }
-#native-edit, #hold-open { width: 100%; height: 38px; }
+#native-edit, #hold-open, #gta-open { width: 100%; height: 38px; }
 
 /* Place in the game */
 .hold-layout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, 26vw, 440px); grid-template-rows: minmax(0, 1fr); gap: 16px; overflow: hidden; }
 .hold-view { position: relative; display: grid; place-items: center; min-height: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
-#hold-canvas { grid-area: 1 / 1; display: block; touch-action: none; outline: none; }
+#hold-canvas, #gta-canvas { grid-area: 1 / 1; display: block; touch-action: none; outline: none; }
 .hold-hud { grid-area: 1 / 1; position: relative; pointer-events: none; }
 /* Crosshair and hotbar, as in the game */
 .hold-hud::before {
@@ -662,6 +662,10 @@ body:has(.page:not([hidden])) .topbar { position: sticky; top: 0; }
 .hold-side .btn { height: 38px; }
 .hold-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13.5px; cursor: pointer; }
 #hold-hint:empty { display: none; }
+.seg.gta-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); height: auto; }
+.seg.gta-grid.pairs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.gta-grid button { min-height: 34px; }
+.gta-code { max-height: 150px; margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre; overflow: auto; }
 .hold-axes { display: flex; flex-direction: column; gap: 6px; }
 .hold-axis { display: grid; grid-template-columns: 72px minmax(0, 1fr) 74px; align-items: center; gap: 10px; font-size: 13.5px; }
 .hold-axis input[type=range] { width: 100%; height: 20px; margin: 0; appearance: none; background: none; cursor: pointer; }

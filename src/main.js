@@ -17,6 +17,7 @@ import { createDisplayEditor } from './ui/display-editor.js';
 import { createPhotoTo3D } from './ui/photo-to-3d.js';
 import { isPage, showPage } from './ui/pages.js';
 import { createModelLibrary } from './ui/model-library.js';
+import { createGtaEditor } from './ui/gta-editor.js';
 import { createPartsBuilder, describeNative } from './ui/parts-builder.js';
 import { findModel, getModel, saveModel } from './history.js';
 import { openBlockbench } from './parts/bbmodel.js';
@@ -94,6 +95,9 @@ const displayEditor = createDisplayEditor({
     renderFormat();
     return partsBuilder.saveDisplay(native, display);
   },
+});
+const gtaEditor = createGtaEditor({
+  getModel: () => (state.result ? { scene: state.input.scene, name: state.result.baseName } : null),
 });
 $('photo3d-open').hidden = !PHOTO3D_ENABLED;
 const photo3d = PHOTO3D_ENABLED ? createPhotoTo3D({
@@ -1020,6 +1024,7 @@ addEventListener('drop', (event) => {
   event.preventDefault();
   dragDepth = 0;
   document.body.classList.remove('dragging');
+  if (gtaEditor.drop(event.dataTransfer)) return;
   if (event.dataTransfer.files.length) acceptFiles(event.dataTransfer.files);
 });
 
@@ -1030,6 +1035,7 @@ onLanguageChange(() => {
   partsBuilder.refreshTranslations();
   library.refreshTranslations();
   displayEditor.refreshTranslations();
+  gtaEditor.refreshTranslations();
   photo3d?.refreshTranslations();
   renderViewerInfo();
   renderReduction();
