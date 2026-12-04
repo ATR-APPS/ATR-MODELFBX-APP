@@ -2,6 +2,7 @@
 
 import modelPrompt from './prompt.md?raw';
 import animationPrompt from './prompt-animation.md?raw';
+import displayPrompt from './prompt-display.md?raw';
 import importedPrompt from './prompt-imported.md?raw';
 import minecraftPrompt from './prompt-minecraft.md?raw';
 import particlesPrompt from './prompt-particles.md?raw';
@@ -134,8 +135,24 @@ function buildMotionMessage({ spec, render, particles, notes }) {
   return content;
 }
 
+function buildDisplayMessage({ name, kind, box, cubes, display, render, notes, review }) {
+  if (!Array.isArray(cubes) || !cubes.length) throw new Error('cubes');
+  const content = [
+    textBlock(`Model "${name}", a Minecraft ${kind === 'block' ? 'block' : 'item'}. It fills from [${box.from}] to [${box.to}]. Its cubes:\n${JSON.stringify(cubes)}`),
+    textBlock(`How it is placed now, with "anchor" in the middle of the model:\n${JSON.stringify(display)}`),
+    textBlock('What is seen now in the game:'),
+    imageBlock(render),
+  ];
+  if (notes) content.push(textBlock(`What the user asks for:\n${String(notes).slice(0, 2000)}`));
+  if (review) content.push(textBlock(`You placed it like this. Check each picture: is it held by the right place, does it point to the right side, is it upside down or backwards, does it go through the body or out of the slot, is it too big or too small, does it cover the middle of the screen?${notes ? ' Is what the user asked for done, and the rest untouched?' : ''} Reply with {"display":{...}} with the views to correct. If all of them are right, repeat only "gui" without changes.`));
+  else if (notes) content.push(textBlock('Do what the user asks for and leave the other views out of your answer. If the request is about the whole object, write every view it affects. Reply with {"display":{...}} only.'));
+  else content.push(textBlock('Place it in the best way in every view: firstperson_righthand, thirdperson_righthand, gui, head, fixed and ground. Reply with {"display":{...}} only.'));
+  return content;
+}
+
 export function buildRequest(body) {
   const { model, task, style } = body;
+  if (task === 'display') return { model, system: displayPrompt, content: buildDisplayMessage(body) };
   if (task === 'animate') return { model, system: animationPrompt, content: buildAnimationMessage(body) };
   if (task === 'texture') return { model, system: motionPrompt, content: buildMotionMessage(body) };
   return { model, system: style === 'minecraft' ? minecraftPrompt : modelPrompt, content: buildMessage(body) };

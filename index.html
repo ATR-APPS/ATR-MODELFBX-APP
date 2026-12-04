@@ -79,6 +79,13 @@
               <button id="native-edit" type="button" class="btn btn-sm" data-i18n="parts.edit"></button>
             </section>
 
+            <section id="hold-group" class="group" hidden>
+              <h3 class="group-title" data-i18n="group.game"></h3>
+              <button id="hold-open" type="button" class="btn btn-sm" data-i18n="hold.open"></button>
+              <button id="hold-convert" type="button" class="btn btn-sm" data-i18n="hold.open" hidden></button>
+              <p id="hold-why" class="hint" hidden></p>
+            </section>
+
             <section class="group">
               <h3 class="group-title" data-i18n="group.mode"></h3>
               <div id="mode-tabs" class="seg three" role="radiogroup">
@@ -343,6 +350,46 @@
     </footer>
   </section>
 
+  <section id="hold-page" class="page" tabindex="-1" data-i18n-label="hold.title" hidden>
+    <div class="page-body hold-layout">
+      <div id="hold-view" class="hold-view">
+        <canvas id="hold-canvas"></canvas>
+        <div id="hold-hud" class="hold-hud" aria-hidden="true"></div>
+        <p id="hold-tip" class="hold-tip"></p>
+      </div>
+      <div class="hold-side">
+        <section class="pb-card">
+          <div id="hold-views" class="hold-views" role="radiogroup" data-i18n-label="hold.view"></div>
+          <p id="hold-hint" class="pb-help"></p>
+        </section>
+        <section class="pb-card">
+          <div id="hold-hand" class="seg three" role="radiogroup" data-i18n-label="hold.hand"></div>
+          <div id="hold-tools" class="seg three" role="radiogroup" data-i18n-label="hold.tools"></div>
+          <div id="hold-translation" class="hold-axes"></div>
+          <div id="hold-rotation" class="hold-axes"></div>
+          <div id="hold-scale" class="hold-axes"></div>
+          <label id="hold-stretch-row" class="hold-switch"><span data-i18n="hold.stretch"></span><input id="hold-stretch" type="checkbox" class="switch"></label>
+        </section>
+        <section class="pb-card">
+          <h3 class="pb-card-title" data-i18n="hold.claudeTitle"></h3>
+          <textarea id="hold-notes" class="pb-notes" rows="2" maxlength="2000" data-i18n-placeholder="hold.notesHint" data-i18n-label="hold.claudeTitle"></textarea>
+          <button id="hold-claude" type="button" class="btn pb-generate"></button>
+          <button id="hold-connect" type="button" class="btn pb-generate" data-i18n="connect.open" hidden></button>
+          <button id="hold-cancel" type="button" class="btn" data-i18n="parts.cancel" hidden></button>
+        </section>
+      </div>
+    </div>
+    <div id="hold-bar" class="p3d-bar pb-bar" hidden><div class="p3d-bar-fill"></div></div>
+    <footer class="page-foot">
+      <p id="hold-progress" class="p3d-progress" role="status"></p>
+      <div class="pb-actions">
+        <button id="hold-undo" type="button" class="btn" data-i18n="paint.undo"></button>
+        <button id="hold-auto" type="button" class="btn" data-i18n="hold.auto" data-i18n-title="hold.autoTitle"></button>
+        <button id="hold-done" type="button" class="btn pb-generate" data-i18n="hold.done"></button>
+      </div>
+    </footer>
+  </section>
+
   <dialog id="connect-dialog" class="ask" aria-labelledby="connect-title">
     <div class="ask-body">
       <h2 id="connect-title" data-i18n="connect.open"></h2>
@@ -437,6 +484,10 @@
             <div class="row">
               <span data-i18n="parts.particles"></span>
               <div class="seg two p3d-seg" role="radiogroup" data-i18n-label="parts.particles" data-option="particles"></div>
+            </div>
+            <div id="pb-placing" class="row">
+              <span data-i18n="parts.placing"></span>
+              <div class="seg two p3d-seg" role="radiogroup" data-i18n-label="parts.placing" data-option="placing"></div>
             </div>
           </section>
           <section class="pb-card">

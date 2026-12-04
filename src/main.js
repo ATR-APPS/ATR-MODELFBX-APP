@@ -13,12 +13,14 @@ import { findIslandAtUV } from './editor/uv-islands.js';
 import { findPartFromHit, buildPartHighlightGeometry, filterMeshByRemovedParts } from './editor/mesh-parts.js';
 import { createDropdown } from './ui/dropdown.js';
 import { createColorPicker } from './ui/color-picker.js';
+import { createDisplayEditor } from './ui/display-editor.js';
 import { createPhotoTo3D } from './ui/photo-to-3d.js';
 import { isPage, showPage } from './ui/pages.js';
 import { createModelLibrary } from './ui/model-library.js';
 import { createPartsBuilder, describeNative } from './ui/parts-builder.js';
 import { findModel, getModel, saveModel } from './history.js';
 import { openBlockbench } from './parts/bbmodel.js';
+import { convertToItem } from './parts/to-item.js';
 import { disposeModel, exportModel } from './parts/build.js';
 import { buildServerPack } from './parts/minecraft-pack.js';
 import { renderThumb } from './parts/render.js';
@@ -81,6 +83,17 @@ const library = createModelLibrary({
   },
   onRename: partsBuilder.rename,
   onDelete: partsBuilder.forget,
+});
+const displayEditor = createDisplayEditor({
+  getNative: () => state.native,
+  getClaude: partsBuilder.claudeModel,
+  onSave(display) {
+    const { native } = state;
+    native.json = JSON.stringify({ ...JSON.parse(native.json), display });
+    native.pack ||= Boolean(native.packable && display.thirdperson_righthand?.scale);
+    renderFormat();
+    return partsBuilder.saveDisplay(native, display);
+  },
 });
 $('photo3d-open').hidden = !PHOTO3D_ENABLED;
 const photo3d = PHOTO3D_ENABLED ? createPhotoTo3D({
@@ -805,6 +818,12 @@ function renderFormat() {
   $('voxel-opts').hidden = state.format !== 'bbmodel' || Boolean(state.native);
   $('native-info').hidden = state.format !== 'bbmodel' || !state.native;
   $('native-edit-group').hidden = !state.native || !partsBuilder.canEdit();
+  const entity = state.native?.kind === 'entity';
+  $('hold-group').hidden = !state.native;
+  $('hold-open').hidden = entity;
+  $('hold-convert').hidden = !entity || Boolean(state.native.meshes);
+  $('hold-why').hidden = !entity;
+  if (entity) $('hold-why').textContent = t(state.native.meshes ? 'hold.meshes' : 'hold.convertHint');
   renderOptSummary();
   if (state.native) $('native-info').innerHTML = t('voxel.native', { count: formatInt(state.native.cubes) });
 }
@@ -968,6 +987,13 @@ $('opt-change').onclick = () => setTab('optimize');
 $('start-file').onclick = () => ui.fileInput.click();
 $('start-create').onclick = partsBuilder.open;
 $('start-library').onclick = library.open;
+// Opens a Java copy, which is another model of the list, and then its places
+$('hold-convert').onclick = () => run(async (result) => {
+  const name = `${result.baseName}_item`;
+  const json = await convertToItem(state.native.json, name);
+  await load([new File([json], `${name}.bbmodel`)]);
+  if (state.native && state.result) $('hold-open').click();
+});
 $('menu-file').onclick = () => ui.fileInput.click();
 ui.downloadMain.onclick = () => run(downloadAll);
 ui.downloadModel.onclick = () => run(downloadModel);
@@ -1003,6 +1029,7 @@ onLanguageChange(() => {
   sizeDropdown.render();
   partsBuilder.refreshTranslations();
   library.refreshTranslations();
+  displayEditor.refreshTranslations();
   photo3d?.refreshTranslations();
   renderViewerInfo();
   renderReduction();

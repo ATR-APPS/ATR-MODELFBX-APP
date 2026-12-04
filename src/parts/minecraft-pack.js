@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { buildZip } from '../files.js';
 import { isVersion5, readTree } from './bbmodel.js';
+import { readSlot, slotOf } from './display.js';
 import { PARTICLES_FIELD } from './particles.js';
 import { writeMcmeta } from './texture-motion.js';
 
@@ -82,8 +83,8 @@ function shownPlace([px, py, pz], { rotation = [0, 0, 0], translation = [0, 0, 0
 }
 
 // For the other players: the arm that holds the object hangs 18 degrees forward
-function handPlace(point, display) {
-  const [x, y, z] = shownPlace(point, display.thirdperson_righthand);
+function handPlace(point, slot) {
+  const [x, y, z] = shownPlace(point, slot);
   const forward = y + 0.125;
   const [sin, cos] = [Math.sin(Math.PI / 10), Math.cos(Math.PI / 10)];
   return [-0.355 - x, 0.732 + forward * sin + z * cos, 0.181 + forward * cos - z * sin];
@@ -92,8 +93,8 @@ function handPlace(point, display) {
 // For the one who holds it, whose hand is drawn in another place, in front of the eyes.
 // A bit farther in the same direction, so the particles do not look huge
 const VIEW_DISTANCE = 1.5;
-function viewPlace(point, display) {
-  const [x, y, z] = shownPlace(point, display.firstperson_righthand);
+function viewPlace(point, slot) {
+  const [x, y, z] = shownPlace(point, slot);
   return [-0.56 - x, y - 0.52, 0.72 - z].map((v) => v * VIEW_DISTANCE);
 }
 
@@ -105,7 +106,7 @@ function dataFiles({ id, kind, model, emitters }) {
   const functions = new Map();
   const add = (name, ...content) => functions.set(name, [...(functions.get(name) || []), ...content]);
   // Oraxen gives its own name to the model
-  const held = `*[minecraft:item_model="${NAMESPACE}:${id}"|minecraft:item_model="oraxen:${id}"]`;
+  const matcher = `*[minecraft:item_model="${NAMESPACE}:${id}"|minecraft:item_model="oraxen:${id}"]`;
 
   for (const emitter of emitters) {
     const loop = `every_${emitter.every}`;
@@ -115,14 +116,18 @@ function dataFiles({ id, kind, model, emitters }) {
     } else {
       const { display } = model;
       const point = emitter.point.map((v) => v * 16);
-      const scaled = (slot, times = 1) => emitter.spread.map((v) => v * (slot?.scale?.[0] ?? 1) * times);
+      const scaled = (slot, times = 1) => emitter.spread.map((v) => v * slot.scale[0] * times);
       for (const side of ['mainhand', 'offhand']) {
-        const sided = ([x, y, z]) => local([side === 'offhand' ? -x : x, y, z]);
-        const holder = `execute as @a[gamemode=!spectator] if items entity @s weapon.${side} ${held} at @s`;
+        // The left hand is calculated as the reflection of the right one
+        const left = side === 'offhand';
+        const [third, first] = ['thirdperson', 'firstperson'].map((view) => readSlot(display, slotOf(view, left)));
+        const held = left ? [-point[0], point[1], point[2]] : point;
+        const sided = ([x, y, z]) => local([left ? -x : x, y, z]);
+        const holder = `execute as @a[gamemode=!spectator] if items entity @s weapon.${side} ${matcher} at @s`;
         add(
           loop,
-          `${holder} rotated ~ 0 run ${command(emitter, sided(handPlace(point, display)), scaled(display.thirdperson_righthand), '@a[distance=0.01..]')}`,
-          `${holder} anchored eyes run ${command(emitter, sided(viewPlace(point, display)), scaled(display.firstperson_righthand, VIEW_DISTANCE), '@s')}`,
+          `${holder} rotated ~ 0 run ${command(emitter, sided(handPlace(held, third)), scaled(third), '@a[distance=0.01..]')}`,
+          `${holder} anchored eyes run ${command(emitter, sided(viewPlace(held, first)), scaled(first, VIEW_DISTANCE), '@s')}`,
         );
       }
     }

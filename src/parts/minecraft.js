@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { buildClips, checkGround, readAnimations, writeAnimations } from './animation.js';
+import { automaticDisplay } from './display.js';
 import { PARTICLES_FIELD, readParticles } from './particles.js';
 import { changesKey, colorMatcher, effectsOf, hasTransparency, readRecolor, readSkin } from './skins.js';
 import { readTextureMotion } from './texture-motion.js';
@@ -384,7 +385,9 @@ export function buildMinecraft(spec, options) {
     box.union(new THREE.Box3(new THREE.Vector3(...cube.from), new THREE.Vector3(...cube.to)).applyMatrix4(matrix));
   }
   const emitters = options.particles === false ? [] : readParticles(spec, { bones, cubes, box, scale, java, matrixOf, matrixOfCube: (cube) => turnAround(cube.origin, cube.rotation) }, problems);
-  const display = java ? (spec.display || displaySettings(cubes, kind)) : null;
+  // The places chosen for an item do not work for a block
+  const ownDisplay = spec.display && (!spec.displayKind || spec.displayKind === kind) ? spec.display : null;
+  const display = java ? (ownDisplay || automaticDisplay(cubes, kind)) : null;
   const data = { name: group.name, keepBones: Boolean(spec.imported), display, kind, java, bones, cubes, faces, canvas, frames, animations, emitters };
   return {
     group,
@@ -398,6 +401,7 @@ export function buildMinecraft(spec, options) {
     box: { min: box.min.toArray(), max: box.max.toArray() },
     animations: animations.map(({ name }) => name),
     pack: !java || Boolean(display.thirdperson_righthand?.scale),
+    packable: true,
     bbmodel: writeModel(data),
   };
 }
@@ -497,47 +501,6 @@ function addSkeleton(group, bones, nodes) {
 }
 
 // ---- Blockbench file ----
-
-function displaySettings(cubes, kind) {
-  const box = new THREE.Box3();
-  for (const cube of cubes) box.expandByPoint(new THREE.Vector3(...cube.from)).expandByPoint(new THREE.Vector3(...cube.to));
-  const size = box.getSize(new THREE.Vector3());
-  const largest = Math.max(size.x, size.y, size.z, 1);
-  // Same turn as the file, measured from the middle of the block
-  const center = box.getCenter(new THREE.Vector3()).multiply(new THREE.Vector3(-1, 1, -1)).sub(new THREE.Vector3(0, 8, 0));
-  // "anchor" is the point of the model that stays at "place"
-  const slot = (rotation, scale, lift = 0, anchor = center, place = [0, lift, 0]) => {
-    const [x, y, z] = rotation.map(THREE.MathUtils.degToRad);
-    const move = anchor.clone().multiplyScalar(-scale).applyEuler(new THREE.Euler(x, y, z, 'XYZ'));
-    return { rotation, translation: move.toArray().map((v, k) => v + place[k]).map((v) => Math.round(Math.min(80, Math.max(-80, v)) * 100) / 100), scale: new Array(3).fill(Math.round(Math.min(4, scale) * 1000) / 1000) };
-  };
-  const hand = (kind === 'block' ? 6 : 12) / largest;
-  // Swords, tools and staffs: held by the handle and drawn in diagonal, with the measures of the game's own ones
-  const width = Math.max(size.x, size.z);
-  if (kind === 'item' && size.y > width * 1.8) {
-    const grip = center.clone().setY(box.min.y - 8 + size.y * 0.16);
-    const held = slot([0, -90, 10], Math.min(1.2, 23 / size.y), 0, grip, [0, -1.3, 1.4]);
-    const seen = slot([0, 0, 0], 12 / size.y, 2);
-    return {
-      gui: slot([0, 180, 45], (15.5 * Math.SQRT2) / (size.y + size.x)),
-      ground: slot([0, 0, 0], 11 / size.y, 3),
-      fixed: slot([0, 180, 45], (17 * Math.SQRT2) / (size.y + size.x)),
-      thirdperson_righthand: held,
-      thirdperson_lefthand: held,
-      firstperson_righthand: seen,
-      firstperson_lefthand: seen,
-    };
-  }
-  return {
-    gui: slot([30, 225, 0], 10.5 / largest),
-    ground: slot([0, 0, 0], 5 / largest, 2),
-    fixed: slot([0, 180, 0], 14 / largest),
-    thirdperson_righthand: slot([kind === 'block' ? 75 : 0, kind === 'block' ? 45 : 0, 0], hand, 2.5),
-    thirdperson_lefthand: slot([kind === 'block' ? 75 : 0, kind === 'block' ? 45 : 0, 0], hand, 2.5),
-    firstperson_righthand: slot([0, kind === 'block' ? 45 : 0, 0], hand, 2),
-    firstperson_lefthand: slot([0, kind === 'block' ? 225 : 0, 0], hand, 2),
-  };
-}
 
 const listGroups = (items) => items.flatMap((item) => (item.children ? [[item.uuid, item.name], ...listGroups(item.children)] : []));
 

@@ -1,11 +1,14 @@
 import { t } from '../i18n.js';
 import { $ } from '../utils.js';
 
-// "Image to 3D" and "My models" cover the work area, which stays behind as it was
-const PAGES = { create: ['pb-page', 'parts-open', 'parts.open'], library: ['lib-page', 'lib-open', 'library.title'] };
+// "Image to 3D", "My models" and "Place in the game" cover the work area, which stays behind as it was
+const PAGES = { create: ['pb-page', 'parts-open', 'parts.open'], library: ['lib-page', 'lib-open', 'library.title'], hold: ['hold-page', 'hold-open', 'hold.title'] };
 
 let current = 'work';
 let locked = false;
+const listeners = new Set();
+
+export const onPageChange = (listener) => listeners.add(listener);
 
 export const isPage = (name) => current === name;
 
@@ -24,6 +27,7 @@ export function showPage(name = 'work') {
   label.textContent = t(label.dataset.i18n);
   document.querySelector('main').inert = name !== 'work';
   if (name !== 'work') $(PAGES[name][0]).focus({ preventScroll: true });
+  for (const listener of listeners) listener(name);
   return true;
 }
 

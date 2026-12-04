@@ -5,6 +5,7 @@ import { $, formatInt } from '../utils.js';
 import { createConnect } from './connect-claude.js';
 import { lockPage, showPage } from './pages.js';
 import { openBlockbench } from '../parts/bbmodel.js';
+import { arrangeDisplay } from '../parts/arrange.js';
 import { buildModel, disposeModel, exportModel, parseSpec } from '../parts/build.js';
 import { applyChanges, describeImported, parseChanges } from '../parts/imported.js';
 import { buildMinecraft, isMinecraft } from '../parts/minecraft.js';
@@ -33,6 +34,7 @@ const CHOICES = {
   animations: ['none', 'basic', 'full'],
   motion: ['off', 'on'],
   particles: ['off', 'on'],
+  placing: ['auto', 'claude'],
   texture: ['flat', 'detailed'],
   shading: ['auto', 'flat', 'smooth'],
   model: ['sonnet', 'opus'],
@@ -47,7 +49,7 @@ const STYLE_OPTIONS = {
   gta: { triangles: '8000', textureSize: '2048', texture: 'detailed', shading: 'auto' },
   minecraft: {},
 };
-const DEFAULTS = { triangles: '5000', textureSize: '1024', style: 'image', texture: 'flat', shading: 'auto', kind: 'auto', cubes: '60', pixels: '16', animations: 'basic', motion: 'on', particles: 'on', model: 'opus', reviews: '1' };
+const DEFAULTS = { triangles: '5000', textureSize: '1024', style: 'image', texture: 'flat', shading: 'auto', kind: 'auto', cubes: '60', pixels: '16', animations: 'basic', motion: 'on', particles: 'on', placing: 'claude', model: 'opus', reviews: '1' };
 
 function read(key) {
   try {
@@ -109,7 +111,7 @@ export const describeNative = (native) => ({
   hash: contentHash(native.json),
 });
 
-const nativeOf = ({ bbmodel, pack, kind, cubes, frames, emitters, animations, box }) => ({ json: bbmodel, pack, kind, cubes, frames, emitters, animations, box });
+const nativeOf = ({ bbmodel, pack, kind, cubes, frames, emitters, animations, box, packable }) => ({ json: bbmodel, pack, packable, kind, cubes, frames, emitters, animations, box });
 
 export function createPartsBuilder({ onModelGenerated }) {
   const page = $('pb-page');
@@ -149,6 +151,7 @@ export function createPartsBuilder({ onModelGenerated }) {
   let available = null;
   let connection = null;
   let job = null;
+  let saving = Promise.resolve();
 
   const buildOptions = () => ({
     triangles: Number(options.triangles),
@@ -171,6 +174,7 @@ export function createPartsBuilder({ onModelGenerated }) {
     }
     for (const row of page.querySelectorAll('[data-for]')) row.hidden = (row.dataset.for === 'minecraft') !== (options.style === 'minecraft');
     $('pb-animations').hidden = options.style !== 'minecraft' || ['item', 'block'].includes(options.kind);
+    $('pb-placing').hidden = options.style !== 'minecraft' || options.kind === 'entity';
     if (document.activeElement !== trianglesInput) trianglesInput.value = options.triangles;
     trianglesInput.disabled = notes.disabled = busy;
     dropZone.classList.toggle('disabled', busy);
@@ -273,7 +277,12 @@ export function createPartsBuilder({ onModelGenerated }) {
   const ownProblems = (candidate, problems, mine = () => false) => (candidate.imported
     ? problems.filter((text) => !text.startsWith('animation ') || mine(text.slice(10).split(/[:,]/)[0]))
     : problems);
-  const textOf = (candidate) => (candidate.imported ? describeImported(candidate) : candidate);
+  const textOf = (candidate) => {
+    if (candidate.imported) return describeImported(candidate);
+    // Its places in the game are not part of the shape
+    const { display, displayKind, ...rest } = candidate;
+    return rest;
+  };
 
   function checkedBuild(candidate, pixels) {
     const result = isMinecraft(candidate)
@@ -405,6 +414,10 @@ export function createPartsBuilder({ onModelGenerated }) {
           for (const field of ['animations', 'textureAnimation', 'particles']) {
             if (!changes && extra.spec?.[field] && !answer[field]) answer = { ...answer, [field]: extra.spec[field] };
           }
+          if (!changes) {
+            const { display, displayKind, ...rest } = answer;
+            answer = mode === 'modify' && extra.spec && spec.display ? { ...rest, display: spec.display, displayKind: spec.displayKind } : rest;
+          }
           setStage('parts.stage.building');
           await paint();
           // The previous version is only replaced by one that can be built
@@ -505,6 +518,31 @@ export function createPartsBuilder({ onModelGenerated }) {
             } catch (error) {
               if (controller.signal.aborted) throw error;
               warning = t('parts.animationFailed', { message: describe(error) });
+            }
+          }
+          if (result.kind !== 'entity' && result.bbmodel && options.placing === 'claude') {
+            try {
+              const model = JSON.parse(result.bbmodel);
+              const placed = await arrangeDisplay({
+                group: result.group,
+                model,
+                kind: result.kind,
+                display: model.display,
+                notes: '',
+                claude: options.model,
+                review: options.reviews !== '0',
+                ask: (body, parse) => askClaude(body, controller.signal, () => {}, parse),
+                onStage: (name) => setStage(`parts.stage.${name}`),
+                signal: controller.signal,
+              });
+              const answer = { ...candidate, display: placed.display, displayKind: result.kind };
+              const next = checkedBuild(answer, pixels);
+              disposeModel(result.group);
+              result = next;
+              candidate = answer;
+            } catch (error) {
+              if (controller.signal.aborted) throw error;
+              warning = t('parts.placingFailed', { message: describe(error) });
             }
           }
         }
@@ -627,6 +665,25 @@ export function createPartsBuilder({ onModelGenerated }) {
     open,
     setCurrent,
     canEdit: () => Boolean(spec),
+    claudeModel: () => options.model,
+    // The places of the open model were changed, see display-editor.js
+    saveDisplay(native, display) {
+      const own = spec && !spec.imported ? { displayKind: native.kind } : {};
+      if (spec) {
+        spec = { ...spec, display, ...own };
+        if (!currentId && localStorage.getItem(SPEC_KEY)) save(SPEC_KEY, spec);
+      }
+      const id = currentId;
+      const { json, pack } = native;
+      // One after another, so the last change is the one that stays
+      saving = saving.catch(() => {}).then(async () => {
+        const saved = id && await getModel(id);
+        if (!saved) return;
+        const { item, data } = saved;
+        await saveModel({ ...item, pack, hash: contentHash(json) }, { ...data, json, ...(data.spec ? { spec: { ...data.spec, display, ...own } } : {}) }, id);
+      });
+      return saving;
+    },
     rename(id, name) {
       if (id !== currentId || !spec) return;
       spec = { ...spec, name };

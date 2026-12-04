@@ -19,7 +19,7 @@ const SIGNS = {
 };
 
 const list = (value) => (Array.isArray(value) ? value : []);
-const triple = (value, fallback = [0, 0, 0]) => (Array.isArray(value) && value.length >= 3 ? value.slice(0, 3).map((v) => Number(v) || 0) : fallback);
+export const triple = (value, fallback = [0, 0, 0]) => (Array.isArray(value) && value.length >= 3 ? value.slice(0, 3).map((v) => Number(v) || 0) : fallback);
 const turn = ([x, y, z]) => [-x, y, -z];
 const round = (x) => Math.round(x * 1000) / 1000 || 0;
 const baseName = (path) => String(path || '').split(/[\\/]/).pop().toLowerCase();
@@ -52,7 +52,7 @@ async function loadImage(texture, files) {
   return blob ? createImageBitmap(blob).catch(() => null) : null;
 }
 
-async function readTexture(texture, resolution, files) {
+export async function readTexture(texture, resolution, files) {
   const image = await loadImage(texture, files);
   const width = Number(texture.uv_width) || Number(resolution?.width) || image?.width || 16;
   const height = Number(texture.uv_height) || Number(resolution?.height) || image?.height || 16;
@@ -347,6 +347,7 @@ export async function openBlockbench(file, files) {
   for (const mesh of group.children) if (mesh.isMesh) box.union(new THREE.Box3().setFromBufferAttribute(mesh.geometry.attributes.position));
 
   const used = [...new Set(faces.map((face) => face.texture))];
+  const packable = used.length === 1 && !used[0].missing;
   const warnings = [];
   if (used.some((texture) => texture.missing)) warnings.push({ key: 'warn.bbmodelTexture' });
   if (unknown) warnings.push({ key: 'warn.molang' });
@@ -371,7 +372,10 @@ export async function openBlockbench(file, files) {
       emitters,
       animations: animations.map((item) => item.name),
       box: { min: box.min.toArray().map((v) => v * 16), max: box.max.toArray().map((v) => v * 16) },
-      pack: kind === 'entity' || (used.length === 1 && !used[0].missing && Boolean(model.display?.thirdperson_righthand?.scale)),
+      pack: kind === 'entity' || (packable && Boolean(model.display?.thirdperson_righthand?.scale)),
+      // It only needs its places in the hand
+      packable,
+      meshes,
     },
   };
 }
